@@ -370,13 +370,18 @@ Bootstrap-CIs und regenerierbarem Evidenz-Pack:
 
 | Weg | Methode | Orakel / Zertifikat | Ergebnis |
 |---|---|---|---|
-| MC (`rbim_fss.py`) | Zwei-Replika-Metropolis, vektorisiert über 1000 Realisierungen/Zelle, L=6–12; Crossings + Collapse von `U4`, `xi/L` | Nishimori-Energie `-2(1-2p)` + `[m^2]=[q^2]` je Zelle (alle \|z\|<2.8); Bracket hot/aligned + Verdopplung bei L=12 (\|z\|≤0.87) | `xi/L`: **`p_c = 0.1096 [0.1073, 0.1120]`**, `nu = 1.43 [1.12, 1.91]` |
-| exakt (`planar_ml.py`) | ML-Decoder des planaren Surface-Codes = exakte RBIM-Zustandssummen per Transfer-Matrix, d=5–13, gepaart gegen MWPM | log Z == Brute-Force-Coset-Enumeration (\|Δ\|<1e-10); exakte d=3-ML-Rate aus allen 2^13 Fehlern | ML: **`p_c = 0.1084 [0.1078, 0.1089]`**, **`nu = 1.55 [1.46, 1.65]`**; d=13-Crossings enthalten 0.1092 im CI; MWPM gepaart: `p_c = 0.1028 [0.1023, 0.1034]`, ML besser in 35/35 Zellen (z≥11.8) |
+| MC (`rbim_fss.py`) | Zwei-Replika-Checkerboard-**Heat-Bath**, vektorisiert über 1000 Realisierungen/Zelle, L=6–12; Crossings + Collapse von `U4`, `xi/L` | Nishimori-Energie `-2(1-2p)` + `[m^2]=[q^2]` je Zelle (alle \|z\|<2.3; Sampler-/Konventions-Orakel, **kein** Äquilibrierungs-Zertifikat); Bracket hot/aligned bei L=12, 16000 Sweeps: \|z\|≤1.2; Fenster nach 4000 vs. 16000 Sweeps: z=3.5 bei p=0.095 (4000 Sweeps reichen dort nicht) | `xi/L`: **`p_c = 0.1100 [0.1076, 0.1123]`**, `nu = 1.40 [1.08, 1.89]` (neu erzeugt 2026-12-02 mit dem aktuellen Heat-Bath-Kern) |
+| exakt (`planar_ml.py`) | ML-Decoder des planaren Surface-Codes = exakte RBIM-Zustandssummen per Transfer-Matrix, d=5–13, gepaart gegen MWPM | log Z == Brute-Force-Coset-Enumeration (\|Δ\|<1e-10); exakte d=3-ML-Rate aus allen 2^13 Fehlern | ML (alle d, führende Ordnung, **nur statistisches CI**): **`p_c = 0.1084 [0.1078, 0.1089]`**, **`nu = 1.55 [1.46, 1.65]`**; Distanz-Bins d≥5/7/9: `0.1084 / 0.1089 / 0.1097` (monoton steigend, s. u.); d=13-Crossings enthalten 0.1092 im CI; MWPM gepaart: `p_c = 0.1028 [0.1023, 0.1034]`, ML besser in 35/35 Zellen (z≥11.8) |
 
 Literaturanker: `p_c = 0.10919(7)`, `nu = 1.53(4)` (Hasenbusch et al., PRE 77, 051115, 2008);
 MWPM `≈ 0.103`. **Claim-Tier:** FSS-gestützte Simulation bei kleinem L/d, keine
-Korrektur-zum-Scaling-Kontrolle (der ML-Collapse führender Ordnung liegt ~0.0008 unter dem
-Literaturwert und schließt ihn knapp aus), kein Frontier-Wert. **Dokumentiertes Negativ-Resultat:**
+Korrektur-zum-Scaling-Kontrolle, kein Frontier-Wert. **Adjudikation 2026-12-02
+(`qec_fss_bins.py`, `results/qec-fss-distance-bins.json`, Gates B1–B6):** das ML-CI
+`[0.1078, 0.1089]` ist ein rein statistisches Intervall des Fits führender Ordnung. Die
+Schätzer in Distanz-Bins steigen monoton Richtung Literaturwert (d≥9: `0.1097 [0.1083, 0.1112]`,
+enthält `0.10919`); der gepaarte Trend `+0.0013 [−0.00005, +0.0028]` ist bei diesen Zählern
+NICHT signifikant, stat ⊕ max. Shift ergibt `0.1084 ± 0.0007`. Der Ausschluss des Literaturwerts
+durch das All-d-CI ist deshalb **nicht belastbar** und wird nicht behauptet. **Dokumentiertes Negativ-Resultat:**
 Single-Spin-Metropolis zertifiziert für L≥16 kein Gleichgewicht im Budget; der RBIM-Wolff-Cluster
 degeneriert am Nishimori-Punkt zum globalen Flip (99.4 % des Gitters). Details:
 `docs/ROADMAP.md` (Inkr.5).
@@ -399,8 +404,9 @@ python -m adaptiverg_qec.surface_decoder      # results/qec-surface-mwpm.json (I
 python -m adaptiverg_qec.qec_evidence         # results/qec-multiround-evidence.json (Inkr.3.1-3.3, braucht [surface])
 python -m adaptiverg_qec.mcrg_matrix    # schreibt results/phase3b-swendsen-matrix.json
 python -m adaptiverg_qec.mcrg_multirg   # schreibt results/phase4-wolff-multirg.json (Wolff+Multi-RG+y_h)
-python -m adaptiverg_qec.rbim_fss       # results/rbim-nishimori-fss-mc.json (Issue #43, MC-FSS, ~6 min/4 Kerne)
+python -m adaptiverg_qec.rbim_fss       # results/rbim-nishimori-fss-mc.json (Issue #43, MC-FSS, ~20 min/3 Kerne)
 python -m adaptiverg_qec.planar_ml      # results/planar-ml-threshold.json (Issue #43, exakter ML vs MWPM, [surface])
+python -m adaptiverg_qec.qec_fss_bins   # results/qec-fss-distance-bins.json (Distanz-Bins + Jackknife auf committeten Zaehlern, B1-B6)
 ```
 
 ## Inhalt

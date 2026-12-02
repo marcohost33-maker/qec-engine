@@ -526,3 +526,21 @@ Nachprüfbar mit `sha256sum spec/AdaptiveRG_QEC_Engine_Spec_v1_0_hardened.pdf` (
   statistischen Halbbreite von 1.4e-3); ein Max-Shift ohne Paarung würde Rauschen als
   Systematik ausweisen.
 
+
+---
+
+## Lineage-Append — 2026-12-02: Adjudikation #67/#44, Distanz-Bins, Verifikations-Härtung
+
+- **Distanz-Bins statt explizitem Korrekturterm**: arXiv:2401.04008 (bereits oben, V1/V3) —
+  jetzt als eigene Diagnose `qec_fss_bins.distance_bin_sequence` mit gepaartem Bootstrap-Trend.
+- **Leave-one-distance-out-Jackknife als Systematik-Maß für Threshold-Fits**: arXiv:2609.40279
+  — **nur über die Such-Zusammenfassung gesehen, Volltext nicht geprüft (V4)**; die Methode
+  selbst ist Standard-Jackknife und im Code gegen explizite Teil-Fits getestet, sie hängt nicht
+  an diesem Zitat.
+- **Nishimori-Anker**: `p_c = 0.10919(7)`, `nu = 1.53(4)`, Hasenbusch, Parisen Toldin,
+  Pelissetto, Vicari, PRE 77, 051115 (2008) (V1) — in B5 nur als Post-hoc-Konsistenzprüfung.
+- **Bonferroni über die Fit-Varianten**: Standard-Mehrfachtest-Korrektur (Dunn 1961); eigene
+  Entscheidung, weil EIN Driftverdikt aus m=3 Varianten gebildet wird.
+- Eigene Befunde (kein Zitat): Vorzeichen der Kreuzungsdrift am Repetition-Orakel
+  (`1/2 − c/√(d1 d2)`, steigend mit d) hergeleitet und in B2 geprüft; das committete
+  RBIM-Artefakt stammte vom Metropolis-Kern und wurde mit dem Heat-Bath-Kern neu erzeugt.

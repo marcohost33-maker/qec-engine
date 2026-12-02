@@ -206,21 +206,33 @@ Sweep-Engine `qec_sweep.py` (Stim DEM -> PyMatching).
 |---|---|---|
 | F1 | Wilson == Score-Test-Wurzeln, Jeffreys == Beta-Quantile | max diff 6.7e-16 |
 | F2 | exakte Coverage n=20000, p∈[2e-5,2e-3] | Wilson 0.951, Jeffreys 0.956, CP min 0.953; **Wald 0.798 (min 0.33)** |
-| F3 | Repetition-Orakel: CI deckt exaktes p_th=1/2 und exaktes nu_eff=2.070 | ja, chi^2-p > 0.01 |
-| F4 | Bootstrap-Coverage ueber 100 Replikate | p_th 0.97, nu 0.93 (Schwelle 0.95−3SD=0.885) |
+| F3 | Repetition-Orakel: CI deckt exaktes p_th=1/2 und den rauschfreien Fit-Grenzwert nu=2.101 ([KORREKTUR 2026-12-02]: nicht den Steigungs-Exponenten 2.070, den der Fit auf endlichem Fenster gar nicht schaetzt) | ja, chi^2-p > 0.01 |
+| F4 | Bootstrap-Coverage ueber 100 Replikate gegen den rauschfreien Fit-Grenzwert, zweiseitig | p_th 0.97, nu 0.95 (Band 0.95 ± 3 SD = ± 0.065) |
 | F5 | Negativkontrolle ohne Kreuzung | keine Kreuzung, Fit am Rand geflaggt |
-| F6 | Systematik am driftfreien Orakel | kein Shift signifikant |
+| F6 | Systematik am driftfreien Orakel, 20 unabhaengige Datensaetze (vorher: einer) | 2/20 geflaggt, Schwelle <= 3 (familienweise 5 %, Bonferroni ueber die Varianten) |
 | F7 | bekannte Drift (Kurven um 0.3/d verschoben) | drop-smallest-d 3/3 Datensaetze signifikant; drop-largest-d 2/3 (geringere Power, nur berichtet) |
 | S1 | Konvention + X/Z-Symmetrie + beide Fallen | bit-flip(q) vs depol(3q/2, q) z=−1.18; depol(q) z=27.6; X- vs Z-Memory z=−0.74; X-Flip auf X-Memory z=61.3 |
 | S2 | Gitter klammert die Schwelle (p=0.024 faellt, p=0.034 steigt mit d) | ja |
 | S3 | Fit adaequat, p_th + CI im Fenster, >= 99 % Refits | **p_th = 0.02912, 95 %-CI [0.02891, 0.02935]**, nu = 1.19 [1.12, 1.26], chi^2/dof = 0.78 (p=0.73) |
 | S4 | externer Anker |p_th − 0.029| <= 0.002 (vorab), CI < 0.033 (optimal) | abs_err = 1.2e-4 |
-| S5 | Fingerprint vor Lauf; Replay bitgleich; base_seed+1 anders; Gitter-/Zellen-/Zaehler-Manipulation abgewiesen | ja |
-| S6 | Post-hoc-Robustheit: alle Varianten konvergieren im Fenster und im S4-Band; Case-CI deckt | Varianten 0.02907–0.02925, kein Shift signifikant, Case-CI [0.02891, 0.02935] |
+| S5 | Fingerprint == im Quelltext festgehaltene Konstante `REGISTERED_PLAN_FINGERPRINT`; Replay bitgleich; base_seed+1 anders; Gitter-/Zellen-/Zaehler-/CI-Manipulation abgewiesen; konsistent neu abgeleitetes gekuerztes Gitter NUR durch den externen Fingerprint; zwei Zellen per Replay bestaetigt | ja |
+| S6 | Post-hoc-Robustheit: alle Varianten konvergieren im Fenster und im S4-Band; kein Shift signifikant (gepaart, Bonferroni alpha/3) | Varianten 0.02907–0.02925, kein Shift signifikant |
 
 **Gesamt:** p_th = 0.0291 ± 0.0003 (stat ⊕ max. Shift, bewusst konservativ). Paarweise
 Kreuzungen (5,7) 0.0292, (7,9) 0.0294, (9,11) 0.0288; eine Finite-Size-Drift ist bei d<=11 und
 50k Shots/Zelle NICHT aufgeloest -- das heisst nicht, dass es keine gibt (Power-Grenze s. F7).
+
+**Review 2026-12-02 (unabhaengige Adjudikation von #67).** Der Threshold reproduziert mit
+separatem Fit-Code exakt (p_th = 0.02912, nu = 1.186, chi^2 = 14.8/19) und ist unter kubischem
+Ansatz und Leave-one-out stabil. Behobene Befunde: (1) `verify_result` pruefte nur
+Selbstkonsistenz -- ein gekuerztes Gitter mit neu abgeleitetem Fingerprint/Seeds/FSS-Block lief
+durch; jetzt externer Fingerprint + Neuberechnung von Intervallen, chi^2 und Bootstrap-CIs, und
+`replay_mismatches` fuer die Zaehler selbst (die keine Datei-Pruefung beweisen kann). (2) Die
+Shift-CIs waren unkorrigiert bei drei Varianten -> Bonferroni. (3) F3/F4 massen Coverage gegen
+einen Wert, den der Fit nicht schaetzt. (4) Die Drift-Gegenkontrolle teilte bei gleichem Seed den
+Zufallsstrom mit dem driftfreien Orakel. Distanz-Bins (`qec_fss_bins.py`, Gate B6): d>=5
+0.02912, d>=7 0.02924, Trend +0.00012 [-0.00012, +0.00038] nicht signifikant, Jackknife-
+Halbspanne 0.00009 <= quotierte 0.00025 -- die quotierte Unsicherheit deckt die Streuung.
 
 **Ehrlich zur Vorregistrierung:** Gitter und S4-Toleranz wurden vor dem 50k-Lauf festgelegt,
 aber nach einem 20k-Shot-Vorlauf an zwei p-Punkten (Kreuzung zwischen 0.026 und 0.030) -- eine

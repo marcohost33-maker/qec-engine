@@ -63,6 +63,7 @@ __all__ = [
     "fss_systematics",
     "no_drift_verdict",
     "drifted_repetition_dataset",
+    "repetition_fit_target",
     "repetition_fss_dataset",
     "repetition_nu_oracle",
 ]
@@ -492,6 +493,11 @@ def fss_systematics(
     denselben parametrischen Resamples k* ~ Bin(n, k/n)); nur ein Shift, dessen CI die 0
     ausschliesst, ist eine belegte Drift (``significant``).
 
+    [KORREKTUR 2026-12-02] Die Shift-CIs laufen auf dem Bonferroni-Niveau ``alpha / m``
+    (m = Zahl der Varianten, ``alpha_per_shift``). Vorher wurde jede der drei Varianten
+    einzeln auf alpha getestet; ``no_drift_verdict`` schlug damit am driftfreien Orakel in
+    4 von 24 Datensaetzen an (~17 % statt 5 %, Review 2026-12-02).
+
     Dazu ``case_resampling``: nichtparametrischer Bootstrap UEBER ZELLEN (welche (d, p)-Paare
     in den Fit gehen), als zweite, methodisch andere Unsicherheit.
 
@@ -532,20 +538,26 @@ def fss_systematics(
             if res is not None:
                 deltas[name][b] = res.x[0] - res0.x[0]
 
+    a_shift = a / max(len(sel), 1)
     shifts = {}
     for name, v in variants.items():
         if v is None:
             shifts[name] = None
             continue
-        ci = _percentile_ci(deltas[name], a)
+        ci = _percentile_ci(deltas[name], a_shift)
         delta = v["p_th"] - primary["p_th"]
         shifts[name] = {
             "delta": delta,
             "ci": ci,
             "significant": bool(ci is not None and (ci[0] > 0.0 or ci[1] < 0.0)),
         }
+    # Ein nicht-endlicher Shift darf nicht still aus dem Maximum fallen (max() mit NaN ist
+    # reihenfolgeabhaengig): er macht max_abs_shift und combined_half_width zu NaN.
     valid = [s["delta"] for s in shifts.values() if s is not None]
-    max_shift = float(max((abs(x) for x in valid), default=0.0))
+    if all(math.isfinite(x) for x in valid):
+        max_shift = float(max((abs(x) for x in valid), default=0.0))
+    else:
+        max_shift = float("nan")
 
     case_rng = np.random.Generator(np.random.Philox([seed, 1]))
     boot, n_fail = [], 0
@@ -575,9 +587,11 @@ def fss_systematics(
         "n_boot": n_boot,
         "seed": seed,
         "alpha": a,
+        "alpha_per_shift": a_shift,
         "note": (
             "post-hoc robustness analysis (declared after the primary estimate); shift CIs are "
-            "paired parametric bootstraps; combined_half_width is conservative"
+            "paired parametric bootstraps at the Bonferroni level alpha/m; "
+            "combined_half_width is conservative"
         ),
     }
     if stat_ci is not None:
@@ -611,7 +625,10 @@ def drifted_repetition_dataset(
     kleinste Distanz MUSS einen anderen p_th liefern."""
     shots = _count("shots", shots)
     seed = _count("seed", seed)
-    children = np.random.SeedSequence(seed).spawn(len(distances) * len(p_grid))
+    # Eigene Domaene: ohne das Tag waeren die Zufallszahlen bei gleichem Seed die von
+    # repetition_fss_dataset (c=0 ergab bit-gleiche Zellen), "unabhaengige" Gegenkontrollen
+    # teilten also den Strom mit dem driftfreien Orakel.
+    children = np.random.SeedSequence([seed, _DRIFT_DOMAIN]).spawn(len(distances) * len(p_grid))
     cells, i = [], 0
     for dd in distances:
         for pp in p_grid:
@@ -633,6 +650,8 @@ def drifted_repetition_dataset(
 # 3. Geschlossenes Orakel: Repetition-Code
 # =============================================================================
 
+_DRIFT_DOMAIN = 0x44524946  # "DRIF"
+
 
 def _rep_slope_at_half(d: int) -> float:
     # d * C(d-1, (d-1)/2) / 2^(d-1), log-stabil.
@@ -641,9 +660,26 @@ def _rep_slope_at_half(d: int) -> float:
     return float(d * math.exp(log_c - (d - 1) * math.log(2.0)))
 
 
+def repetition_fit_target(distances: Sequence[int], p_grid: Sequence[float]) -> dict:
+    """Wohin der quadratische Fit OHNE Rauschen konvergiert (Zaehler = n * exaktes p_L,
+    n = 10^9). Das ist das Ziel einer Coverage-Pruefung: der Ansatz ist auf einem endlichen
+    Fenster nur eine Naeherung, sein nu-Grenzwert weicht deshalb von der Steigung bei
+    p = 1/2 ab (Gitter (9, 15, 21, 27), Fenster 0.47-0.53: 2.101 statt 2.070)."""
+    n = 10**9
+    cells = [
+        Cell(int(d), float(p), int(round(n * logical_error_rate_exact(int(d), float(p)))), n)
+        for d in distances
+        for p in p_grid
+    ]
+    fit = fss_fit(cells)
+    return {"p_th": fit["p_th"], "nu": fit["nu"], "n": n}
+
+
 def repetition_nu_oracle(distances: Sequence[int]) -> dict:
-    """Exaktes effektives nu ueber die Distanzen: Steigung von log(dp_L/dp|_{1/2}) gegen
-    log d ist 1/nu. Asymptotisch sqrt(2d/pi) -> nu = 2."""
+    """Effektives nu aus der Steigung bei p = 1/2: log(dp_L/dp|_{1/2}) gegen log d hat
+    Steigung 1/nu; asymptotisch sqrt(2d/pi) -> nu = 2. Das ist eine vom Fit unabhaengige
+    PLAUSIBILITAETS-Groesse, NICHT der Wert, den der Fit auf einem endlichen Fenster
+    schaetzt -- dafuer ``repetition_fit_target``."""
     ds = [int(x) for x in distances]
     if len(ds) < 2 or any(x < 1 or x % 2 == 0 for x in ds):
         raise ValueError("need >= 2 odd distances")

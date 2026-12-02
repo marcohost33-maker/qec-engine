@@ -107,6 +107,21 @@ AGENTS.md verlangt Evidenz hier (keine Physik-/Status-Claims ohne Gate-Log).
   python -m adaptiverg_qec.planar_ml --json results/planar-ml-threshold.json
   ```
 
+  Stand 2026-12-02: mit dem Heat-Bath-Kern neu erzeugt (das vorige Artefakt stammte vom
+  Metropolis-Kern); striktes JSON (nicht existierende Kreuzung = `null`). `git_sha` im Artefakt
+  ist der Merge-Commit `cffebb8`; der Arbeitsbaum enthielt zusätzlich die Review-Änderungen
+  dieses PRs an `rbim_fss.py` (nur Metadaten/Validierung, kein Sampler-Code).
+
+- `qec-fss-distance-bins.json` — **Adjudikation der Threshold-CIs (Gates B1–B6):**
+  Distanz-Bins (`d >= d_min`), gepaarter Bootstrap-Trend, Leave-one-distance-out-Jackknife und
+  Bonferroni-korrigierte Ein-Schritt-Shifts auf den COMMITTETEN Zählern von
+  `planar-ml-threshold.json` (ML + MWPM) und `qec-sweep-fss.json`; SHA-256 der Eingaben im
+  Artefakt. Keine neuen Shots, reines numpy/scipy. Reproduzierbar via:
+
+  ```bash
+  python -m adaptiverg_qec.qec_fss_bins --json results/qec-fss-distance-bins.json
+  ```
+
 - `inkr4-rbim-nishimori*.json` — **historisch** (Einzel-L-`|m|`-Scan vor der RNG-Härtung);
   kein aktueller `p_c`-Nachweis, s. Issue #43 und die beiden Artefakte oben.
 

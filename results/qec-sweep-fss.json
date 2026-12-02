@@ -56,7 +56,7 @@
     },
     {
       "id": "F3",
-      "name": "repetition oracle: 95% CI covers exact p_th=1/2 and exact effective nu; chi2 p > 0.01",
+      "name": "repetition oracle: 95% CI covers exact p_th=1/2 and the noiseless-fit nu; chi2 p > 0.01",
       "status": "PASS",
       "fss": {
         "point": {
@@ -71,6 +71,7 @@
           "chi2_p_value": 0.41694327293232086,
           "p_th_in_window": true,
           "at_parameter_bound": false,
+          "identifiable": true,
           "model": "p_L = A + B x + C x^2, x = (p - p_th) d^(1/nu)  [Wang/Harrington/Preskill 2003]",
           "weights": "1/sigma, sigma^2 = p~(1-p~)/n, p~ = (k+1/2)/(n+1)"
         },
@@ -128,7 +129,12 @@
         "alpha": 0.05,
         "method": "parametric bootstrap over independent cells, k* ~ Binomial(n, k/n); percentile CIs; refit warm-started at the point estimate"
       },
-      "nu_oracle": {
+      "fit_target": {
+        "p_th": 0.49999999999916667,
+        "nu": 2.101059503029941,
+        "n": 1000000000
+      },
+      "nu_slope_at_half": {
         "nu_effective": 2.070274877909322,
         "nu_asymptotic": 2.0,
         "slopes_at_half": [
@@ -156,11 +162,11 @@
     },
     {
       "id": "F4",
-      "name": "bootstrap CI coverage over 100 replicates >= 0.95 - 3 SD (p_th and nu)",
+      "name": "bootstrap CI coverage over 100 replicates within 0.95 +- 3 SD (p_th and nu)",
       "status": "PASS",
       "replicates": 100,
       "coverage_p_th": 0.97,
-      "coverage_nu": 0.93,
+      "coverage_nu": 0.95,
       "tolerance": 0.0653834841531101
     },
     {
@@ -179,6 +185,7 @@
         "chi2_p_value": 0.053387228081564556,
         "p_th_in_window": false,
         "at_parameter_bound": true,
+        "identifiable": true,
         "model": "p_L = A + B x + C x^2, x = (p - p_th) d^(1/nu)  [Wang/Harrington/Preskill 2003]",
         "weights": "1/sigma, sigma^2 = p~(1-p~)/n, p~ = (k+1/2)/(n+1)"
       },
@@ -205,7 +212,7 @@
     },
     {
       "id": "F6",
-      "name": "systematics on the drift-free oracle: no distance/window shift significant",
+      "name": "systematics on the drift-free oracle: at most 3 of 20 independent datasets flagged (familywise 5 % level, Bonferroni over the variants)",
       "status": "PASS",
       "systematics": {
         "primary_p_th": 0.4993282215946455,
@@ -239,30 +246,31 @@
           "drop_smallest_d": {
             "delta": 0.0011110540527681234,
             "ci": [
-              -0.0008256875416553871,
-              0.003465841730844557
+              -0.0017189517551179498,
+              0.004160070546261313
             ],
             "significant": false
           },
           "drop_largest_d": {
             "delta": -0.000940643188377499,
             "ci": [
-              -0.002395846460735954,
-              0.0005612697239726586
+              -0.002606143774027085,
+              0.0007568899783943087
             ],
             "significant": false
           },
           "inner_window": {
             "delta": -0.00042510221403396775,
             "ci": [
-              -0.0014235909679513616,
-              0.0004408578828198179
+              -0.001549359984457048,
+              0.0006966737228295892
             ],
             "significant": false
           }
         },
         "max_abs_shift": 0.0011110540527681234,
         "any_significant_shift": false,
+        "undetermined_shifts": [],
         "case_resampling": {
           "ci": [
             0.4980215833423379,
@@ -274,8 +282,14 @@
         "n_boot": 200,
         "seed": 6,
         "alpha": 0.05,
-        "note": "post-hoc robustness analysis (declared after the primary estimate); shift CIs are paired parametric bootstraps; combined_half_width is conservative"
-      }
+        "alpha_per_shift": 0.016666666666666666,
+        "note": "post-hoc robustness analysis (declared after the primary estimate); shift CIs are paired parametric bootstraps at the Bonferroni level alpha/m; combined_half_width is conservative"
+      },
+      "datasets": 20,
+      "false_alarm_dataset_seeds": [
+        300,
+        306
+      ]
     },
     {
       "id": "F7",
@@ -287,26 +301,26 @@
           "dataset_seed": 11,
           "shifts": {
             "drop_smallest_d": {
-              "delta": 0.005090399598494555,
+              "delta": 0.00498518607832471,
               "ci": [
-                0.0021988048127963957,
-                0.007577977208854342
+                0.0016718678839992146,
+                0.007793513230449686
               ],
               "significant": true
             },
             "drop_largest_d": {
-              "delta": -0.0024108011788437356,
+              "delta": -0.0026748270116332407,
               "ci": [
-                -0.005491952482853483,
-                0.00012750965911225725
+                -0.005786201399368776,
+                -0.0002252250407870396
               ],
-              "significant": false
+              "significant": true
             },
             "inner_window": {
-              "delta": -0.0014984590101415063,
+              "delta": -0.0010247585988353847,
               "ci": [
-                -0.004910230935265675,
-                0.001077535324409357
+                -0.004186443126529494,
+                0.0012527461441428443
               ],
               "significant": false
             }
@@ -316,26 +330,26 @@
           "dataset_seed": 12,
           "shifts": {
             "drop_smallest_d": {
-              "delta": 0.007035293203762727,
+              "delta": 0.004767196170807619,
               "ci": [
-                0.004607178933449514,
-                0.009334091067065144
+                0.0019138132977159763,
+                0.007436939028858886
               ],
               "significant": true
             },
             "drop_largest_d": {
-              "delta": -0.004819936195733454,
+              "delta": -0.004004618417411454,
               "ci": [
-                -0.00777172821622932,
-                -0.0027631487906946426
+                -0.0075822253696959776,
+                -0.0014367765102879873
               ],
               "significant": true
             },
             "inner_window": {
-              "delta": -0.001877380694198072,
+              "delta": -0.000852879687669672,
               "ci": [
-                -0.005528078897305231,
-                0.0007643874711280203
+                -0.004207879043994961,
+                0.0015535642239720775
               ],
               "significant": false
             }
@@ -345,26 +359,26 @@
           "dataset_seed": 13,
           "shifts": {
             "drop_smallest_d": {
-              "delta": 0.003433087267201207,
+              "delta": 0.0045843157337937535,
               "ci": [
-                0.0005247071888900947,
-                0.005992292495890793
+                0.0015110198019552268,
+                0.007354129365260587
               ],
               "significant": true
             },
             "drop_largest_d": {
-              "delta": -0.002358989831009406,
+              "delta": -0.0020118248224111346,
               "ci": [
-                -0.005114340019065272,
-                -4.74698887971272e-05
+                -0.0047189192558662,
+                0.00022334824696350537
               ],
-              "significant": true
+              "significant": false
             },
             "inner_window": {
-              "delta": -0.001506154487601774,
+              "delta": -0.0010984291124227497,
               "ci": [
-                -0.004979931864413858,
-                0.0009134675882147717
+                -0.004357079165955527,
+                0.0010848553083482458
               ],
               "significant": false
             }
@@ -497,12 +511,14 @@
     },
     {
       "id": "S5",
-      "name": "pre-registration: fingerprint fixed before run; replay bit-identical; base_seed+1 changes results; edited plan / dropped cell / edited count rejected",
+      "name": "pre-registration: plan fingerprint equals the one recorded in the source; replay bit-identical; base_seed+1 changes results; edited plan / dropped cell / edited count / edited CI rejected; a consistently re-derived trimmed grid is rejected only by the external fingerprint; counts confirmed by replaying two cells",
       "status": "PASS",
       "registered_fingerprint": "babf51d36adf057c1ddcd0d15b8b4fdedbf14b8bbe16294b292d10ebef9056da",
+      "external_fingerprint_source": "REGISTERED_PLAN_FINGERPRINT (source constant)",
       "verify_ok": [],
       "verify_tampered": [
         "plan fingerprint mismatch (plan edited after registration?)",
+        "plan is not the registered plan: fingerprint differs from the externally recorded one",
         "cells differ from registered grid: missing=[], extra=[(5, 0.024), (7, 0.024), (9, 0.024), (11, 0.024)]",
         "cell (5, 0.026): seed is not the plan seed",
         "cell (5, 0.028): seed is not the plan seed",
@@ -529,35 +545,57 @@
         "cells differ from registered grid: missing=[(5, 0.024)], extra=[]"
       ],
       "verify_edited_k": [
-        "stored FSS point estimate does not match a refit of the rows"
+        "cell (5, 0.024): p_logical does not equal k/n",
+        "cell (5, 0.024): stored intervals do not match k, n"
+      ],
+      "verify_edited_ci": [
+        "stored p_th_ci=[0.029112290879940134, 0.029132290879940133] does not match the bootstrap recomputed from the rows and the plan ([0.028910815702653712, 0.029349402930532616])"
+      ],
+      "verify_forged_self_consistency_only": [],
+      "verify_forged_with_external_fingerprint": [
+        "plan is not the registered plan: fingerprint differs from the externally recorded one"
+      ],
+      "replayed_cells": [
+        [
+          5,
+          0.024
+        ],
+        [
+          11,
+          0.034
+        ]
+      ],
+      "replay_mismatches": [],
+      "replay_of_edited_count": [
+        "cell (5, 0.024): stored k=3072 but replay gives 3047"
       ]
     },
     {
       "id": "S6",
-      "name": "post-hoc robustness: drop smallest d / drop largest d / inner window all converge inside the window and inside the S4 band; case-resampling CI covers the estimate",
+      "name": "post-hoc robustness: drop smallest d / drop largest d / inner window all converge inside the window and the S4 band, and no shift is significant (paired bootstrap, Bonferroni)",
       "status": "PASS",
       "shifts": {
         "drop_smallest_d": {
           "delta": 0.00011652807999886286,
           "ci": [
-            -0.00012595611997616863,
-            0.00032049460075048836
+            -0.0002006364660280624,
+            0.00037717752854678693
           ],
           "significant": false
         },
         "drop_largest_d": {
           "delta": -5.4657202383543574e-05,
           "ci": [
-            -0.0003311841060071903,
-            0.00019886916291323432
+            -0.00034296973733651383,
+            0.0002400171414644522
           ],
           "significant": false
         },
         "inner_window": {
           "delta": 0.00012758460609110442,
           "ci": [
-            -2.3396997664337087e-05,
-            0.0002802790517383973
+            -3.8117374103717406e-05,
+            0.00030722864347272193
           ],
           "significant": false
         }
@@ -639,9 +677,9 @@
     "runtime_environment": {
       "package_version": "0.5.0.dev0",
       "distribution_version": "0.5.0.dev0",
-      "git_sha": "99c013a",
+      "git_sha": "cffebb8",
       "python": "3.13.18",
-      "platform": "Linux-6.18.44-fc-v230-x86_64-with-glibc2.39",
+      "platform": "Linux-6.18.44-fc-v1098-x86_64-with-glibc2.39",
       "machine": "x86_64"
     },
     "reproducibility_tier": "SEEDED_SAME_STIM_VERSION_AND_ARCHITECTURE",
@@ -1212,6 +1250,7 @@
         "chi2_p_value": 0.7334906998796082,
         "p_th_in_window": true,
         "at_parameter_bound": false,
+        "identifiable": true,
         "model": "p_L = A + B x + C x^2, x = (p - p_th) d^(1/nu)  [Wang/Harrington/Preskill 2003]",
         "weights": "1/sigma, sigma^2 = p~(1-p~)/n, p~ = (k+1/2)/(n+1)"
       },
@@ -1301,30 +1340,31 @@
         "drop_smallest_d": {
           "delta": 0.00011652807999886286,
           "ci": [
-            -0.00012595611997616863,
-            0.00032049460075048836
+            -0.0002006364660280624,
+            0.00037717752854678693
           ],
           "significant": false
         },
         "drop_largest_d": {
           "delta": -5.4657202383543574e-05,
           "ci": [
-            -0.0003311841060071903,
-            0.00019886916291323432
+            -0.00034296973733651383,
+            0.0002400171414644522
           ],
           "significant": false
         },
         "inner_window": {
           "delta": 0.00012758460609110442,
           "ci": [
-            -2.3396997664337087e-05,
-            0.0002802790517383973
+            -3.8117374103717406e-05,
+            0.00030722864347272193
           ],
           "significant": false
         }
       },
       "max_abs_shift": 0.00012758460609110442,
       "any_significant_shift": false,
+      "undetermined_shifts": [],
       "case_resampling": {
         "ci": [
           0.028913353798389066,
@@ -1336,12 +1376,13 @@
       "n_boot": 200,
       "seed": 5663239803932692223,
       "alpha": 0.05,
-      "note": "post-hoc robustness analysis (declared after the primary estimate); shift CIs are paired parametric bootstraps; combined_half_width is conservative",
+      "alpha_per_shift": 0.016666666666666666,
+      "note": "post-hoc robustness analysis (declared after the primary estimate); shift CIs are paired parametric bootstraps at the Bonferroni level alpha/m; combined_half_width is conservative",
       "stat_half_width": 0.00021929361393945197,
       "combined_half_width": 0.00025370754980104095
     },
-    "wallclock_s": 38.6
+    "wallclock_s": 40.77
   },
   "claim_ceiling": "FSS-supported bounded simulation for the declared phenomenological bit-flip channel (X-flip p, measurement flip p, rounds=d, d<=11, PyMatching MWPM); no L->oo proof, no latency, no hardware claim, no other noise convention",
-  "wallclock_s": 105.0
+  "wallclock_s": 185.2
 }

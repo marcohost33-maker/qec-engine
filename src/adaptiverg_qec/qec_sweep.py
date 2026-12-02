@@ -67,6 +67,7 @@ from .qec_fss import (
     intervals,
     jeffreys_interval,
     no_drift_verdict,
+    repetition_fit_target,
     repetition_fss_dataset,
     repetition_nu_oracle,
     wald_interval,
@@ -353,13 +354,38 @@ def rows_hash(rows: list[dict]) -> str:
     return hashlib.sha256(blob.encode()).hexdigest()
 
 
-def verify_result(result: dict) -> list[str]:
-    """Fail-closed-Pruefung eines Sweep-Ergebnisses gegen seinen eigenen Plan.
+# Fingerprint des Standardplans ``SweepPlan()`` (Inkrement 3.4), HIER festgehalten und nicht
+# nur in der Ergebnisdatei: ein Fingerprint, der allein neben dem Plan im selben JSON steht,
+# laesst sich zusammen mit dem Plan neu berechnen (Review 2026-12-02: nachtraeglich gekuerztes
+# Gitter mit neu berechnetem Fingerprint wurde akzeptiert). Gepinnt in tests/test_qec_sweep.py.
+REGISTERED_PLAN_FINGERPRINT = "babf51d36adf057c1ddcd0d15b8b4fdedbf14b8bbe16294b292d10ebef9056da"
 
-    Leere Liste = konsistent. Fehler: Plan nicht rekonstruierbar, Fingerprint passt nicht,
-    Zellmenge != registriertes Gitter, Shot-Zahl abweichend, Seed nicht der Plan-Seed,
-    k ausserhalb [0, n], Zeilen ohne Pflichtfelder, gespeicherte FSS-Punktschaetzung fehlt,
-    ist nicht endlich oder passt nicht zu einem Refit der Zeilen.
+
+def _is_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def verify_result(
+    result: dict,
+    *,
+    registered_fingerprint: str | None = None,
+    require_fss: bool = False,
+) -> list[str]:
+    """Fail-closed-Pruefung eines Sweep-Ergebnisses. Leere Liste = konsistent.
+
+    Was geprueft wird: Plan rekonstruierbar, Fingerprint passt zum Plan, Zellmenge ==
+    Gitter, Shot-Zahl, Plan-Seeds, Zeilentypen, k in [0, n], abgeleitete Zeilenfelder
+    (``p_logical``, ``intervals``), und der GESAMTE FSS-Block: Analyse-Seed, n_boot und
+    alpha aus dem Plan, Punktschaetzung, chi^2, dof und die Bootstrap-CIs werden aus den
+    Zeilen neu gerechnet (der Bootstrap ist aus Zeilen + Plan deterministisch).
+
+    Was das NICHT leistet (Reichweite, keine Sicherheitsaussage):
+      * Ohne ``registered_fingerprint`` ist es eine SELBSTKONSISTENZ-Pruefung. Plan und
+        Fingerprint stehen in derselben Datei; wer das Gitter kuerzt und Fingerprint, Seeds
+        und Fit neu berechnet, besteht. Vorregistrierung belegt nur der Vergleich mit einem
+        ausserhalb der Datei festgehaltenen Fingerprint (``REGISTERED_PLAN_FINGERPRINT``).
+      * Die Zaehler k selbst sind nur durch REPLAY pruefbar (``replay_mismatches``): ein
+        geaendertes k mit konsistent neu gerechnetem FSS-Block ist hier nicht erkennbar.
     """
     problems: list[str] = []
     if not isinstance(result, dict):
@@ -370,12 +396,27 @@ def verify_result(result: dict) -> list[str]:
         return [f"plan not reconstructible: {exc}"]
     if plan.fingerprint() != result.get("plan_fingerprint"):
         problems.append("plan fingerprint mismatch (plan edited after registration?)")
+    if registered_fingerprint is not None and plan.fingerprint() != registered_fingerprint:
+        problems.append(
+            "plan is not the registered plan: fingerprint differs from the externally recorded one"
+        )
     rows = result.get("rows", [])
     if not isinstance(rows, list) or not all(
         isinstance(r, dict) and r.keys() >= _ROW_KEYS for r in rows
     ):
         # Fail-closed statt KeyError: eine Zeile ohne d/p/seed/k/n ist nicht pruefbar.
         return [*problems, f"rows malformed: every row needs the keys {sorted(_ROW_KEYS)}"]
+    for r in rows:
+        # Typen zuerst: d=5.0 lief frueher ohne fss-Block durch und warf mit fss-Block
+        # ein ValueError aus Cell.
+        if not (
+            _is_int(r["d"])
+            and _is_int(r["n"])
+            and _is_int(r["seed"])
+            and isinstance(r["p"], float)
+            and math.isfinite(r["p"])
+        ):
+            return [*problems, "rows malformed: d, n, seed must be ints and p a finite float"]
     want = {(d, p) for d in plan.distances for p in plan.p_grid}
     got = [(r["d"], r["p"]) for r in rows]
     if len(got) != len(set(got)):
@@ -395,24 +436,88 @@ def verify_result(result: dict) -> list[str]:
         k = r.get("k")
         if isinstance(k, bool) or not isinstance(k, int) or not 0 <= k <= r["n"]:
             problems.append(f"cell {(r['d'], r['p'])}: k={k!r} outside [0, n]")
+            continue
+        # Abgeleitete Felder duerfen den Zaehlern nicht widersprechen.
+        if "p_logical" in r and not _matches(r["p_logical"], k / r["n"], 1e-15):
+            problems.append(f"cell {(r['d'], r['p'])}: p_logical does not equal k/n")
+        if "intervals" in r and r["intervals"] != intervals(k, r["n"], plan.alpha):
+            problems.append(f"cell {(r['d'], r['p'])}: stored intervals do not match k, n")
     fss = result.get("fss")
-    if fss is not None and not problems:
-        # Die Punktschaetzung ist deterministisch aus den Zeilen; ein editiertes k oder
-        # eine geschoenter p_th faellt hier auf (der Bootstrap wird nicht neu gerechnet).
-        # Fail-closed: eine FEHLENDE oder nicht-endliche Schaetzung ist ein Befund, kein
-        # Freipass -- frueher liess `abs(x - nan) > tol` (False) ein p_th=NaN durch.
-        point = fss.get("point") if isinstance(fss, dict) else None
-        if not isinstance(point, dict):
-            problems.append("fss block present but its point estimate is missing")
-        else:
-            refit = fss_fit([Cell(r["d"], r["p"], r["k"], r["n"]) for r in rows])
-            for key, tol in (("p_th", 1e-9), ("nu", 1e-6)):
-                if not _matches(point.get(key), refit[key], tol):
-                    problems.append(
-                        f"stored FSS point estimate {key}={point.get(key)!r} does not match "
-                        f"a refit of the rows ({refit[key]!r})"
-                    )
+    if fss is None:
+        if require_fss:
+            problems.append("fss block missing")
+        return problems
+    if problems:
+        return problems
+    # Fail-closed: eine FEHLENDE oder nicht-endliche Schaetzung ist ein Befund, kein
+    # Freipass -- frueher liess `abs(x - nan) > tol` (False) ein p_th=NaN durch.
+    point = fss.get("point") if isinstance(fss, dict) else None
+    if not isinstance(point, dict):
+        return [*problems, "fss block present but its point estimate is missing"]
+    cells = [Cell(r["d"], r["p"], r["k"], r["n"]) for r in rows]
+    refit = fss_fit(cells)
+    for key, tol in (("p_th", 1e-9), ("nu", 1e-6)):
+        if not _matches(point.get(key), refit[key], tol):
+            problems.append(
+                f"stored FSS point estimate {key}={point.get(key)!r} does not match "
+                f"a refit of the rows ({refit[key]!r})"
+            )
+    if problems:
+        return problems
+    # Ab hier der Rest des Blocks. Frueher blieben CI, chi^2, Seed und n_boot ungeprueft:
+    # p_th_ci = [0.02912, 0.02913] und chi2_per_dof = 0.01 wurden akzeptiert.
+    for key, expected in (
+        ("seed", plan.bootstrap_seed()),
+        ("n_boot", plan.n_boot),
+        ("alpha", plan.alpha),
+    ):
+        if fss.get(key) != expected:
+            problems.append(f"fss.{key}={fss.get(key)!r} is not the plan value {expected!r}")
+    for key, tol in (("chi2", 1e-6), ("chi2_per_dof", 1e-6), ("chi2_p_value", 1e-9)):
+        if not _matches(point.get(key), refit[key], tol):
+            problems.append(f"stored FSS {key}={point.get(key)!r} does not match a refit")
+    if point.get("dof") != refit["dof"]:
+        problems.append(f"stored FSS dof={point.get('dof')!r} does not match a refit")
+    if problems:
+        return problems
+    boot = fss_bootstrap(cells, n_boot=plan.n_boot, seed=plan.bootstrap_seed(), alpha=plan.alpha)
+    for key in ("p_th_ci", "nu_ci"):
+        stored, expected = fss.get(key), boot[key]
+        ok = (
+            isinstance(stored, list)
+            and expected is not None
+            and len(stored) == 2
+            and all(_matches(s, e, 1e-9) for s, e in zip(stored, expected, strict=True))
+        )
+        if not ok and not (stored is None and expected is None):
+            problems.append(
+                f"stored {key}={stored!r} does not match the bootstrap recomputed from the "
+                f"rows and the plan ({expected!r})"
+            )
     return problems
+
+
+def replay_mismatches(result: dict, cells: list[tuple[int, float]]) -> list[str]:
+    """Simuliere die genannten Zellen aus dem Plan-Seed neu und vergleiche k.
+
+    Das ist die einzige Pruefung der ZAEHLER selbst. Gilt innerhalb der
+    ``reproducibility_tier`` (gleiche Stim-Version und Architektur); auf einer anderen
+    Plattform ist eine Abweichung kein Beleg fuer eine Manipulation.
+    """
+    plan = SweepPlan.from_dict(result["plan"])
+    by = {(r["d"], r["p"]): r for r in result["rows"]}
+    out = []
+    for d, p in cells:
+        row = by.get((d, p))
+        if row is None:
+            out.append(f"cell {(d, p)} not in result")
+            continue
+        k = decode_cell(
+            plan.noise_model, plan.memory_basis, d, p, plan.shots_per_cell, plan.cell_seed(d, p)
+        )
+        if k != row["k"]:
+            out.append(f"cell {(d, p)}: stored k={row['k']} but replay gives {k}")
+    return out
 
 
 _ROW_KEYS = frozenset({"d", "p", "seed", "k", "n"})
@@ -511,34 +616,46 @@ def build_evidence(*, quick: bool = False, replicates: int = 100) -> dict:
     ds_rep = (9, 15, 21, 27)
     pg_rep = tuple(float(x) for x in np.linspace(0.47, 0.53, 7))
     nu_or = repetition_nu_oracle(ds_rep)
+    # Ziel der nu-Coverage ist der Grenzwert des Fits selbst, nicht die Steigung bei 1/2
+    # (die beiden unterscheiden sich um 0.03, ~0.4 Bootstrap-SD -> Coverage sank auf 0.93).
+    target = repetition_fit_target(ds_rep, pg_rep)
     rep = fss_bootstrap(repetition_fss_dataset(ds_rep, pg_rep, 50_000, 11), n_boot=400, seed=11)
     f3 = (
         rep["p_th_ci"][0] <= 0.5 <= rep["p_th_ci"][1]
-        and rep["nu_ci"][0] <= nu_or["nu_effective"] <= rep["nu_ci"][1]
+        and rep["nu_ci"][0] <= target["nu"] <= rep["nu_ci"][1]
         and rep["point"]["chi2_p_value"] > 0.01
+        and abs(target["p_th"] - 0.5) < 1e-9
     )
     gate(
         "F3",
-        "repetition oracle: 95% CI covers exact p_th=1/2 and exact effective nu; chi2 p > 0.01",
+        "repetition oracle: 95% CI covers exact p_th=1/2 and the noiseless-fit nu; chi2 p > 0.01",
         f3,
-        {"fss": rep, "nu_oracle": nu_or, "distances": ds_rep, "p_grid": pg_rep},
+        {
+            "fss": rep,
+            "fit_target": target,
+            "nu_slope_at_half": nu_or,
+            "distances": ds_rep,
+            "p_grid": pg_rep,
+        },
     )
 
-    R = max(10, replicates // (4 if quick else 1))
+    # Untergrenze 100: bei R=25 bestand eine wahre Coverage von 0.80 das Gate noch mit 42 %.
+    R = max(100, replicates // (4 if quick else 1))
     hit_p, hit_nu = 0, 0
     for r in range(R):
         b = fss_bootstrap(
             repetition_fss_dataset(ds_rep, pg_rep, 50_000, 1000 + r), n_boot=200, seed=1000 + r
         )
         hit_p += b["p_th_ci"][0] <= 0.5 <= b["p_th_ci"][1]
-        hit_nu += b["nu_ci"][0] <= nu_or["nu_effective"] <= b["nu_ci"][1]
+        hit_nu += b["nu_ci"][0] <= target["nu"] <= b["nu_ci"][1]
     cov_p, cov_nu = hit_p / R, hit_nu / R
-    # 95%-Nominal; Toleranz = 3 Binomial-SD bei R Replikaten, nach unten.
+    # 95%-Nominal; Toleranz = 3 Binomial-SD bei R Replikaten, ZWEISEITIG (zu breite CIs
+    # sind auch ein Kalibrierfehler).
     tol = 3.0 * math.sqrt(0.95 * 0.05 / R)
     gate(
         "F4",
-        f"bootstrap CI coverage over {R} replicates >= 0.95 - 3 SD (p_th and nu)",
-        cov_p >= 0.95 - tol and cov_nu >= 0.95 - tol,
+        f"bootstrap CI coverage over {R} replicates within 0.95 +- 3 SD (p_th and nu)",
+        abs(cov_p - 0.95) <= tol and abs(cov_nu - 0.95) <= tol,
         {"replicates": R, "coverage_p_th": cov_p, "coverage_nu": cov_nu, "tolerance": tol},
     )
 
@@ -564,11 +681,25 @@ def build_evidence(*, quick: bool = False, replicates: int = 100) -> dict:
 
     # ---- F6/F7 Systematik-Werkzeug beidseitig -----------------------------------
     sys_or = fss_systematics(repetition_fss_dataset(ds_rep, pg_rep, 50_000, 11), seed=6)
+    # Rate statt Einzelfall: ein einzelner fest gewaehlter Datensatz zeigt nicht, dass das
+    # Werkzeug sein Niveau haelt. 20 unabhaengige driftfreie Datensaetze, familienweise 5 %:
+    # P(mehr als 3 Fehlalarme) = 1.6 %.
+    n_clean = 20
+    alarms = [
+        dseed
+        for dseed in range(300, 300 + n_clean)
+        if not no_drift_verdict(
+            fss_systematics(
+                repetition_fss_dataset(ds_rep, pg_rep, 50_000, dseed), n_boot=100, seed=dseed
+            )
+        )
+    ]
     gate(
         "F6",
-        "systematics on the drift-free oracle: no distance/window shift significant",
-        no_drift_verdict(sys_or),
-        {"systematics": sys_or},
+        f"systematics on the drift-free oracle: at most 3 of {n_clean} independent datasets "
+        "flagged (familywise 5 % level, Bonferroni over the variants)",
+        no_drift_verdict(sys_or) and len(alarms) <= 3,
+        {"systematics": sys_or, "datasets": n_clean, "false_alarm_dataset_seeds": alarms},
     )
     # drop_smallest_d ist der Standard-Diagnostiker; drop_largest_d hat weniger Hebel
     # (gemessen: bei c=0.3 nur 2 von 3 Datensaetzen signifikant) und wird nur berichtet.
@@ -733,12 +864,15 @@ def build_evidence(*, quick: bool = False, replicates: int = 100) -> dict:
         and all(v["p_th_in_window"] and not v["at_parameter_bound"] for v in vs)
         and all(band[0] <= v["p_th"] <= band[1] for v in vs)
         and sy["case_resampling"]["ci"] is not None
-        and sy["case_resampling"]["ci"][0] <= pt["p_th"] <= sy["case_resampling"]["ci"][1]
+        # Der Kern: kein Shift ist signifikant. Die Band-Klausel allein ist ~17 Bootstrap-SD
+        # breit und liesse eine Drift vom Zehnfachen des statistischen Fehlers durch.
+        and no_drift_verdict(sy)
     )
     gate(
         "S6",
         "post-hoc robustness: drop smallest d / drop largest d / inner window all converge "
-        "inside the window and inside the S4 band; case-resampling CI covers the estimate",
+        "inside the window and the S4 band, and no shift is significant (paired bootstrap, "
+        "Bonferroni)",
         s6,
         {
             "shifts": sy["shifts"],
@@ -766,26 +900,76 @@ def build_evidence(*, quick: bool = False, replicates: int = 100) -> dict:
     dropped["rows"] = dropped["rows"][1:]  # unbequeme Zelle weglassen
     edited_k = json.loads(json.dumps(res))
     edited_k["rows"][0]["k"] += 25  # einzelnen Zaehler schoenen, Fingerprint bleibt gleich
+    edited_ci = json.loads(json.dumps(res))
+    edited_ci["fss"]["p_th_ci"] = [pt["p_th"] - 1e-5, pt["p_th"] + 1e-5]  # CI schoenen
+    # Der staerkste Angriff auf die Selbstkonsistenz: Gitter kuerzen UND Fingerprint, Seeds,
+    # Fit und Bootstrap konsistent neu rechnen. Nur der extern festgehaltene Fingerprint
+    # weist das ab.
+    forged_plan = SweepPlan.from_dict({**plan.to_dict(), "distances": list(plan.distances[1:])})
+    forged_rows = [
+        {**r, "seed": forged_plan.cell_seed(r["d"], r["p"])}
+        for r in res["rows"]
+        if r["d"] in forged_plan.distances
+    ]
+    forged = {
+        "plan": forged_plan.to_dict(),
+        "plan_fingerprint": forged_plan.fingerprint(),
+        "rows": forged_rows,
+        "fss": fss_bootstrap(
+            [Cell(r["d"], r["p"], r["k"], r["n"]) for r in forged_rows],
+            n_boot=forged_plan.n_boot,
+            seed=forged_plan.bootstrap_seed(),
+            alpha=forged_plan.alpha,
+        ),
+    }
+    # Im Vollmodus ist der Plan der Standardplan, sein Fingerprint steht als Konstante im
+    # Quelltext. Im Quick-Modus gibt es keinen extern registrierten Plan: dann wird nur die
+    # Selbstkonsistenz geprueft und das im Gate-Log gesagt.
+    external = REGISTERED_PLAN_FINGERPRINT if not quick else registered
+    replay_cells = [(plan.distances[0], plan.p_grid[0]), (plan.distances[-1], plan.p_grid[-1])]
+    replay = replay_mismatches(res, replay_cells)
+    replay_edited = replay_mismatches(
+        edited_k, [(edited_k["rows"][0]["d"], edited_k["rows"][0]["p"])]
+    )
+    strict = {"registered_fingerprint": external, "require_fss": True}
     s5 = (
-        replay_plan.fingerprint() == registered == res["plan_fingerprint"]
-        and verify_result(res) == []
+        replay_plan.fingerprint() == registered == res["plan_fingerprint"] == external
+        and verify_result(res, **strict) == []
         and rows_hash(a["rows"]) == rows_hash(b["rows"])
         and rows_hash(a["rows"]) != rows_hash(moved["rows"])
-        and verify_result(tampered) != []
-        and verify_result(dropped) != []
-        and verify_result(edited_k) != []
+        and verify_result(tampered, **strict) != []
+        and verify_result(dropped, **strict) != []
+        and verify_result(edited_k, **strict) != []
+        and verify_result(edited_ci, **strict) != []
+        and verify_result(forged) == []  # ohne externen Fingerprint NICHT erkennbar
+        and verify_result(forged, **strict) != []
+        and replay == []
+        and replay_edited != []
     )
     gate(
         "S5",
-        "pre-registration: fingerprint fixed before run; replay bit-identical; "
-        "base_seed+1 changes results; edited plan / dropped cell / edited count rejected",
+        "pre-registration: plan fingerprint equals the one recorded in the source; replay "
+        "bit-identical; base_seed+1 changes results; edited plan / dropped cell / edited "
+        "count / edited CI rejected; a consistently re-derived trimmed grid is rejected only "
+        "by the external fingerprint; counts confirmed by replaying two cells",
         s5,
         {
             "registered_fingerprint": registered,
-            "verify_ok": verify_result(res),
-            "verify_tampered": verify_result(tampered),
-            "verify_dropped": verify_result(dropped),
-            "verify_edited_k": verify_result(edited_k),
+            "external_fingerprint_source": (
+                "REGISTERED_PLAN_FINGERPRINT (source constant)"
+                if not quick
+                else "none (quick mode: self-consistency only)"
+            ),
+            "verify_ok": verify_result(res, **strict),
+            "verify_tampered": verify_result(tampered, **strict),
+            "verify_dropped": verify_result(dropped, **strict),
+            "verify_edited_k": verify_result(edited_k, **strict),
+            "verify_edited_ci": verify_result(edited_ci, **strict),
+            "verify_forged_self_consistency_only": verify_result(forged),
+            "verify_forged_with_external_fingerprint": verify_result(forged, **strict),
+            "replayed_cells": [list(c) for c in replay_cells],
+            "replay_mismatches": replay,
+            "replay_of_edited_count": replay_edited,
         },
     )
 

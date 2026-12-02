@@ -224,6 +224,7 @@ Die zulässige Guard-Menge ist **W^s(g*) ∩ B(g*, r_lin)**, nicht B(g*, r_lin) 
 
 ```python
 import zipfile, re
+
 z = zipfile.ZipFile("spec/AdaptiveRG-QEC_ProofBlock_v1.1_KernelSpec_v1.2.docx")
 xml = z.read("word/document.xml").decode("utf-8")
 paras = re.findall(r"<w:p[ >].*?</w:p>", xml, re.S)

@@ -260,7 +260,7 @@ Antwort auf Issue #43: den eigenen numerischen Nishimori-`p_c` nicht aus einem e
 Zwei methodisch unabhängige Wege, beide additiv (keine neuen Kern-Dependencies):
 
 1. **Monte-Carlo-FSS (`rbim_fss.py`).** Über Disorder-Realisierungen vektorisierter
-   Checkerboard-Metropolis mit zwei thermischen Replikas je Realisierung; Observablen
+   Checkerboard-Heat-Bath (bis c3a6a9e: Metropolis) mit zwei thermischen Replikas je Realisierung; Observablen
    `U4=[<m^4>]/[<m^2>]^2` und Second-Moment-`xi/L` auf einem dichten p-Gitter
    (0.095–0.125); lokale Crossing-Fits je L-Paar und Collapse-Fit
    `f((p-p_c) L^{1/nu})`; Bootstrap über Realisierungen (Zellen unabhängig geseedet).
@@ -269,12 +269,17 @@ Zwei methodisch unabhängige Wege, beide additiv (keine neuen Kern-Dependencies)
    identischen Bonds (der aligned Start ist das Gauge-Bild der *planted* Konfiguration →
    `m^2` relaxiert von oben, hot vergröbert von unten) plus Verdopplungstest (Burn-in b vs b/4).
    **Gemessen (`results/rbim-nishimori-fss-mc.json`, L=6/8/10/12, 1000 Realisierungen je Zelle,
-   28 Zellen):** alle Orakel |z|<2.8; Bracket L=12: |z|≤0.87, Verdopplung |z|≤0.41.
-   Collapse `xi/L`: **`p_c = 0.1096 [0.1073, 0.1120]`, `nu = 1.43 [1.12, 1.91]`**
-   (χ²/dof 0.70); `U4`: `p_c = 0.1105 [0.1076, 0.1132]`, `nu = 1.43 [1.07, 2.14]`
-   (χ²/dof 0.85) — konsistent mit Hasenbusch et al. 2008 (`0.10919(7)`, `nu = 1.53(4)`).
-   Paarweise Crossings sind bei diesen L breit (10–12: fast parallele Kurven, 31–37 %
-   Bootstrap-Ausfälle) und werden so ausgewiesen.
+   28 Zellen; [KORREKTUR 2026-12-02] neu erzeugt mit dem Heat-Bath-Kern — das zuvor committete
+   Artefakt stammte noch vom Metropolis-Kern vor c3a6a9e):** alle Orakel |z|<2.3; Bracket
+   hot/aligned L=12 bei 16000 Sweeps: |z|≤1.2; Fenster-Vergleich 4000 vs. 16000 Sweeps auf
+   derselben Kette: z=3.5 bei p=0.095, z=1.5 bei p=0.110 — 4000 Sweeps reichen bei L=12 nicht,
+   die Produktionsläufe nutzen 16000 (gestützt durch das Bracket, nicht durch die Orakel).
+   Collapse `xi/L`: **`p_c = 0.1100 [0.1076, 0.1123]`, `nu = 1.40 [1.08, 1.89]`**
+   (χ²/dof 0.88); `U4`: `p_c = 0.1112 [0.1088, 0.1139]`, `nu = 1.28 [0.96, 1.93]`
+   (χ²/dof 0.83) — konsistent mit Hasenbusch et al. 2008 (`0.10919(7)`, `nu = 1.53(4)`).
+   Paarweise Crossings sind bei diesen L breit; für das Paar 10–12 existiert in den
+   Punktdaten KEINE Kreuzung im Fenster (`p_cross = null`, 25–40 % Bootstrap-Ausfälle) — die
+   Crossing-CIs sind bedingt auf „Kreuzung gefunden" und daher bei hohem Ausfallanteil zu eng.
    **Negativ-Resultat (dokumentiert, nicht kaschiert):** für L≥16 konnte Single-Spin-Metropolis
    innerhalb des Budgets KEIN Gleichgewicht zertifizieren — der aligned Start driftet zwischen
    4000/16000 Sweeps (L=16) bzw. 10000/40000 (L=24) noch systematisch (U4 +0.02 je 4x),
@@ -301,9 +306,19 @@ Zwei methodisch unabhängige Wege, beide additiv (keine neuen Kern-Dependencies)
   Korrekturen-zum-Scaling, kein Frontier-Wert; Literaturwerte sind Anker, keine Unit-Tests.
 - **Regen:** `python -m adaptiverg_qec.rbim_fss --Ls 6 8 10 12 --n-disorder 1000 --n-records 1000
   --n-skip 2 --burn-in 6:2000 8:4000 10:8000 12:16000 --bracket-ps 0.095 0.110 --json
-  results/rbim-nishimori-fss-mc.json` (≈6 min, 4 Kerne) und `python -m adaptiverg_qec.planar_ml`
+  results/rbim-nishimori-fss-mc.json` (≈20 min, 3 Kerne) und `python -m adaptiverg_qec.planar_ml`
   (braucht `[surface]` für die MWPM-Paarung; `--no-mwpm` sonst).
-- **Offen:** größere L im MC nur mit besserem Sampler (Parallel Tempering oder exaktes planares
+- **Adjudikation 2026-12-02 (`qec_fss_bins.py`, Gates B1–B6, `results/qec-fss-distance-bins.json`).**
+  Unabhängiger Refit (`qec_fss`, quadratisch, Variable Projection) reproduziert den ML-Collapse
+  (0.10839, Δ < 1 Bootstrap-SE). [KORREKTUR] Das CI `[0.1078, 0.1089]` ist NUR statistisch:
+  Distanz-Bins d≥5/7/9 liefern `0.10839 [0.10793, 0.10890]` / `0.10888 [0.10809, 0.10962]` /
+  `0.10969 [0.10826, 0.11122]` (monoton steigend), gepaarter Trend `+0.0013 [−0.00005, +0.0028]`
+  (nicht signifikant), Leave-one-distance-out-Halbspanne 0.00035, stat ⊕ max. Shift
+  `0.1084 ± 0.0007`. Der Literaturwert liegt im CI des größten Bins, nicht im All-d-CI; die
+  frühere Formulierung „schließt ihn knapp aus" ist damit zurückgenommen. MWPM analog:
+  `0.10289 / 0.10352 / 0.10369`, ± 0.0008.
+- **Offen:** Crossing-CIs unbedingt machen (Ausfälle zählen); Standardfehler von `U4`/`xi/L` je
+  Zelle ins JSON; Bracket auch für L<L_max; größere L im MC nur mit besserem Sampler (Parallel Tempering oder exaktes planares
   Sampling); größere d im ML-Pfad nur approximativ (MPS, Bravyi/Suchara/Vargo 2014);
   Korrekturen-zum-Scaling-Fit.
 

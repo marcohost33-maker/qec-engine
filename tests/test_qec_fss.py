@@ -325,3 +325,60 @@ def test_fit_core_rejects_unsuccessful_optimizer_result(monkeypatch):
         f.optimize, "least_squares", _starved_least_squares(f.optimize.least_squares)
     )
     assert f._fit_core(d, p, k / n, 1.0 / f._sigma(k, n), [(0.47, 1.5)], bounds) is None
+
+
+# --- Review 2026-12-02 ------------------------------------------------------------
+
+_DS = (9, 15, 21, 27)
+_PS = tuple(float(x) for x in np.linspace(0.47, 0.53, 7))
+
+
+def test_systematics_shift_cis_are_bonferroni_corrected():
+    """Mehrere Varianten, EIN Driftverdikt: jedes Shift-CI steht auf alpha/m."""
+    cells = f.repetition_fss_dataset(_DS, _PS, 50_000, 11)
+    sy = f.fss_systematics(cells, n_boot=100, seed=3, alpha=0.05)
+    m = len(sy["shifts"])
+    assert m >= 2
+    assert sy["alpha_per_shift"] == pytest.approx(0.05 / m)
+    # Das korrigierte CI ist nie schmaler als das unkorrigierte derselben Resamples.
+    loose = f.fss_systematics(cells, n_boot=100, seed=3, alpha=0.05 * m)
+    assert loose["alpha_per_shift"] == pytest.approx(0.05)
+    for name, s in sy["shifts"].items():
+        if s is None or s["ci"] is None:
+            continue
+        lo, hi = loose["shifts"][name]["ci"]
+        assert s["ci"][0] <= lo + 1e-15 and s["ci"][1] >= hi - 1e-15
+
+
+def test_drift_control_does_not_share_the_clean_oracle_stream():
+    """c = 0 ergab frueher bit-gleiche Zellen wie das driftfreie Orakel desselben Seeds."""
+    clean = f.repetition_fss_dataset(_DS, _PS, 50_000, 5)
+    same_law = f.drifted_repetition_dataset(_DS, _PS, 50_000, 5, c=0.0)
+    assert [c.k for c in clean] != [c.k for c in same_law]
+    # Gleiche Verteilung, anderer Strom: beide passen zum exakten p_L.
+    for cells in (clean, same_law):
+        z = [
+            (c.k - c.n * f.logical_error_rate_exact(c.d, c.p))
+            / math.sqrt(
+                c.n
+                * f.logical_error_rate_exact(c.d, c.p)
+                * (1 - f.logical_error_rate_exact(c.d, c.p))
+            )
+            for c in cells
+        ]
+        assert max(abs(x) for x in z) < 4.5
+    # Deterministisch im Seed.
+    again = f.drifted_repetition_dataset(_DS, _PS, 50_000, 5, c=0.0)
+    assert [c.k for c in again] == [c.k for c in same_law]
+
+
+def test_repetition_fit_target_is_the_noiseless_limit_not_the_slope_exponent():
+    target = f.repetition_fit_target(_DS, _PS)
+    assert target["p_th"] == pytest.approx(0.5, abs=1e-6)
+    slope_nu = f.repetition_nu_oracle(_DS)["nu_effective"]
+    # Der Fit-Grenzwert auf dem endlichen Fenster ist NICHT der Steigungs-Exponent ...
+    assert abs(target["nu"] - slope_nu) > 0.01
+    assert target["nu"] == pytest.approx(2.101, abs=0.005)
+    # ... und ein verrauschter Fit streut um den Fit-Grenzwert.
+    nus = [f.fss_fit(f.repetition_fss_dataset(_DS, _PS, 200_000, s))["nu"] for s in range(12)]
+    assert abs(np.mean(nus) - target["nu"]) < abs(np.mean(nus) - slope_nu)

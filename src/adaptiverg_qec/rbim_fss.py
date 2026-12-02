@@ -784,6 +784,8 @@ def run_fss(
     for p in bracket_ps:
         if p not in ps:
             raise ValueError(f"bracket p={p} is not on the grid")
+        if burn_in[L_max] < 4:
+            raise ValueError("burn_in of the largest L must be >= 4 for the quarter-burn-in twin")
         kw = dict(jobs[0][2], burn_in=burn_in[L_max], start="hot")
         jobs.append((p, L_max, kw))
         jobs.append((p, L_max, dict(kw, burn_in=burn_in[L_max] // 4, start="aligned")))
@@ -833,7 +835,16 @@ def run_fss(
         )
     aligned_by_key = {(c.p, c.L): c for c in cells}
     brackets = [equilibration_bracket(aligned_by_key[k], h) for k, h in sorted(hots.items())]
-    doublings = [equilibration_doubling(aligned_by_key[k], c) for k, c in sorted(shorts.items())]
+    doublings = []
+    for k, c in sorted(shorts.items()):
+        row = equilibration_doubling(aligned_by_key[k], c)
+        # The thermal stream is keyed by (seed, L, chunk, start, p), NOT by burn-in: the
+        # short run is the SAME chain as the production run, read at an earlier time. That
+        # is a valid within-chain comparison only while the two measurement windows are
+        # disjoint; overlapping windows share samples and bias z toward 0.
+        row["design"] = "same chain as the production cell, earlier measurement window"
+        row["windows_overlap"] = bool(c.burn_in + n_records * n_skip > aligned_by_key[k].burn_in)
+        doublings.append(row)
     crossings = {
         obs: bootstrap_crossings(cells, obs=obs, n_boot=n_boot, seed=base_seed + i + 1)
         for i, obs in enumerate(_OBS)
@@ -860,7 +871,8 @@ def run_fss(
         ),
         "rng_policy": (
             "bonds: rbim_scan.derive_stream_seeds(policy='independent') per replicate; "
-            "thermal: SeedSequence([base_seed, L, chunk, 'FSST', start, p_words]) per cell"
+            "thermal: SeedSequence([base_seed, L, chunk, 'FSST', start, p_words]) per cell; "
+            "the quarter-burn-in twin deliberately reuses the production stream (same chain)"
         ),
         "parameters": {
             "Ls": list(Ls_sorted),
@@ -886,6 +898,13 @@ def run_fss(
             ],
         },
         "nishimori_oracles": {
+            "role": (
+                "sampler/convention oracle, NOT an equilibration certificate: from the "
+                "aligned start the energy is stationary from t=0 and m^2 = q^2 = 1 at t=0, so "
+                "both identities hold long before m^2 has relaxed (measured: burn-in 0, 20 "
+                "records at L=12, p=0.10 passes with m^2 = 0.80 vs ~0.73 in equilibrium). "
+                "Equilibration rests on the hot/aligned bracket and the doubling comparison."
+            ),
             "all_pass_4sigma": all(c.passes() for c in checks),
             "max_abs_z": max(z_all),
             "n_cells": len(checks),
@@ -918,6 +937,17 @@ def _parse_burn_in(items: Sequence[str]) -> dict[int, int]:
             raise argparse.ArgumentTypeError(f"burn-in entry must be L:sweeps, got {it!r}")
         out[int(L)] = int(b)
     return out
+
+
+def _json_safe(obj):
+    """Replace non-finite floats by ``None`` so the evidence is strict (RFC 8259) JSON."""
+    if isinstance(obj, dict):
+        return {k: _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v) for v in obj]
+    if isinstance(obj, (float, np.floating)):
+        return float(obj) if math.isfinite(obj) else None
+    return obj
 
 
 def _main(argv: Sequence[str] | None = None) -> int:
@@ -961,10 +991,12 @@ def _main(argv: Sequence[str] | None = None) -> int:
     report["wall_seconds_total"] = time.perf_counter() - t0
     report["command"] = "python -m adaptiverg_qec.rbim_fss " + " ".join(raw)
     a.json.parent.mkdir(parents=True, exist_ok=True)
-    a.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    # Strict JSON: a crossing that does not exist is null, never the non-standard NaN token.
+    report = _json_safe(report)
+    a.json.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     keys = ("nishimori_oracles", "equilibration_brackets", "equilibration_doubling", "collapse")
     summary = {k: report[k] for k in keys}
-    print(json.dumps(summary, indent=2))
+    print(json.dumps(summary, indent=2, allow_nan=False))
     print(f"wrote {a.json}")
     return 0
 

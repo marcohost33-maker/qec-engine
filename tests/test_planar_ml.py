@@ -71,7 +71,11 @@ def _exact_ml_rate_d3(p: float) -> float:
     code = M.planar_code(3)
     n = code.n
     allE = ((np.arange(1 << n)[:, None] >> np.arange(n)) & 1).astype(np.uint8)
-    fails = M.ml_decode_fails(code, allE, p)
+    # Reference decisions from the brute-force coset sums, NOT from ml_decode_fails: the
+    # transfer-matrix decoder must not be its own oracle.
+    cosets = [M.exact_coset_log_probs(code, e, p) for e in allE]
+    fails = np.array([1.0 if b > a else (0.5 if b == a else 0.0) for a, b in cosets])
+    assert np.array_equal(fails, M.ml_decode_fails(code, allE, p))
     w = allE.sum(axis=1)
     prob = np.exp(w * math.log(p) + (n - w) * math.log1p(-p))
     assert prob.sum() == pytest.approx(1.0, abs=1e-12)

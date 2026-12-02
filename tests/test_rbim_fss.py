@@ -73,11 +73,25 @@ def test_nishimori_identities_hold_after_thermalisation() -> None:
 
 # --------------------------------------------------------------------------- F3
 def test_identity_gate_fires_for_unthermalised_hot_start() -> None:
-    """Non-vacuous: hot start, no burn-in, few records -> q^2 lags m^2 and the gate fires."""
-    c = F.simulate_cell(0.10, 12, n_disorder=64, n_records=20, burn_in=0, base_seed=5, start="hot")
+    """Non-vacuous: hot start, no burn-in -> q^2 lags m^2 and the IDENTITY term fires.
+
+    Both terms are asserted separately. With 20 records the identity z was 3.74 (< 4) and
+    the test passed on the energy term alone, so a broken q would have gone unnoticed.
+    """
+    c = F.simulate_cell(0.10, 12, n_disorder=64, n_records=100, burn_in=0, base_seed=5, start="hot")
     chk = F.nishimori_checks(c)
-    assert not chk.passes(4.0), chk
+    assert chk.identity_z > 4.0, chk
+    assert abs(chk.energy_z) > 4.0, chk
     assert chk.m2_minus_q2 > 0.0
+
+
+def test_nishimori_oracle_is_not_an_equilibration_certificate() -> None:
+    """Documented limit: from the aligned start both identities hold before m^2 has relaxed."""
+    kw = dict(n_disorder=64, base_seed=5, start="aligned")
+    early = F.simulate_cell(0.10, 12, n_records=20, burn_in=0, **kw)
+    late = F.simulate_cell(0.10, 12, n_records=20, burn_in=2000, **kw)
+    assert F.nishimori_checks(early).passes(4.0)
+    assert float(early.m2.mean()) > float(late.m2.mean()) + 0.03
 
 
 def test_bracket_fires_short_and_holds_long() -> None:
@@ -339,3 +353,21 @@ def test_stripe_configuration_escapes_zero_field_cycle() -> None:
     _, m2_exact = _exact_e_m2(bonds, beta)
     assert m2_exact > 0.99
     assert abs(np.mean(m2) - m2_exact) < 0.01, (np.mean(m2), m2_exact)
+
+
+def test_evidence_json_is_strict_and_missing_crossings_are_null():
+    """A crossing that does not exist was written as the non-standard NaN token."""
+    import json
+    from pathlib import Path
+
+    from adaptiverg_qec.rbim_fss import _json_safe
+
+    safe = _json_safe({"a": float("nan"), "b": [1.5, float("inf")], "c": np.float64("nan")})
+    assert safe == {"a": None, "b": [1.5, None], "c": None}
+    json.dumps(safe, allow_nan=False)
+    path = Path(__file__).resolve().parents[1] / "results" / "rbim-nishimori-fss-mc.json"
+
+    def no_constants(token):
+        raise AssertionError(f"non-standard JSON token {token}")
+
+    json.loads(path.read_text(encoding="utf-8"), parse_constant=no_constants)

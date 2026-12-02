@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 
 import pytest
@@ -107,17 +108,7 @@ def test_verify_result_rejects_out_of_range_counts():
 
 
 def test_verify_result_refits_stored_point_estimate():
-    import numpy as np
-
-    from adaptiverg_qec.qec_fss import Cell, fss_fit
-
-    plan = qs.SweepPlan()
-    good = _fake_result(plan)
-    rng = np.random.Generator(np.random.Philox(3))
-    for r in good["rows"]:  # glatte FSS-Kurve mit p_th = 0.029, nu = 1.2
-        x = (r["p"] - 0.029) * r["d"] ** (1 / 1.2)
-        r["k"] = int(rng.binomial(r["n"], 0.1 + 0.5 * x))
-    good["fss"] = {"point": fss_fit([Cell(r["d"], r["p"], r["k"], r["n"]) for r in good["rows"]])}
+    good = _smooth_fss_result()  # glatte FSS-Kurve mit p_th = 0.029, nu = 1.2
     assert qs.verify_result(good) == []
     edited = json.loads(json.dumps(good))
     edited["rows"][3]["k"] += 400  # Zaehler geschoent, Punktschaetzung nicht nachgezogen
@@ -127,10 +118,21 @@ def test_verify_result_refits_stored_point_estimate():
     assert any("refit" in m for m in qs.verify_result(nudged))
 
 
-def _smooth_fss_result() -> dict:
-    import numpy as np
+def _full_fss(plan: qs.SweepPlan, rows: list[dict]) -> dict:
+    """Der FSS-Block so, wie run_sweep ihn schreibt (Seed, n_boot, alpha aus dem Plan)."""
+    from adaptiverg_qec.qec_fss import Cell, fss_bootstrap
 
-    from adaptiverg_qec.qec_fss import Cell, fss_fit
+    return fss_bootstrap(
+        [Cell(r["d"], r["p"], r["k"], r["n"]) for r in rows],
+        n_boot=plan.n_boot,
+        seed=plan.bootstrap_seed(),
+        alpha=plan.alpha,
+    )
+
+
+@functools.cache
+def _smooth_fss_result_json() -> str:
+    import numpy as np
 
     plan = qs.SweepPlan()
     good = _fake_result(plan)
@@ -138,8 +140,12 @@ def _smooth_fss_result() -> dict:
     for r in good["rows"]:
         x = (r["p"] - 0.029) * r["d"] ** (1 / 1.2)
         r["k"] = int(rng.binomial(r["n"], 0.1 + 0.5 * x))
-    good["fss"] = {"point": fss_fit([Cell(r["d"], r["p"], r["k"], r["n"]) for r in good["rows"]])}
-    return good
+    good["fss"] = _full_fss(plan, good["rows"])
+    return json.dumps(good)
+
+
+def _smooth_fss_result() -> dict:
+    return json.loads(_smooth_fss_result_json())
 
 
 @pytest.mark.parametrize(
@@ -200,7 +206,8 @@ def test_committed_sweep_artifact_passes_hardened_verify():
 
     path = Path(__file__).resolve().parents[1] / "results" / "qec-sweep-fss.json"
     sweep = json.loads(path.read_text(encoding="utf-8"))["sweep"]
-    assert qs.verify_result(sweep) == []
+    strict = {"registered_fingerprint": qs.REGISTERED_PLAN_FINGERPRINT, "require_fss": True}
+    assert qs.verify_result(sweep, **strict) == []
     nan = json.loads(json.dumps(sweep))
     nan["fss"]["point"]["p_th"] = float("nan")
     assert qs.verify_result(nan) != []
@@ -270,3 +277,119 @@ def test_small_sweep_reproducible_and_verifiable():
     assert qs.verify_result(a) == []
     assert a["fss"]["n_boot"] == 50
     assert set(a["systematics"]) >= {"shifts", "case_resampling", "combined_half_width"}
+
+
+# --- Review 2026-12-02: was verify_result vorher durchliess ------------------------
+
+
+def test_registered_fingerprint_is_pinned_outside_the_result():
+    """Der Standardplan hat genau den im Quelltext festgehaltenen Fingerprint. Aendert jemand
+    Gitter, Shots, Modell oder Seed des Standardplans, faellt DIESER Test -- die Konstante
+    darf nur zusammen mit einer neuen, dokumentierten Registrierung wandern."""
+    assert qs.SweepPlan().fingerprint() == qs.REGISTERED_PLAN_FINGERPRINT
+    assert qs.REGISTERED_PLAN_FINGERPRINT.startswith("babf51d36adf057c")
+
+
+def _forged_trimmed(good: dict) -> dict:
+    """Gitter nachtraeglich gekuerzt, ALLES Abgeleitete konsistent neu gerechnet."""
+    plan = qs.SweepPlan.from_dict(good["plan"])
+    forged_plan = qs.SweepPlan.from_dict(
+        {**plan.to_dict(), "distances": list(plan.distances[1:]), "p_grid": plan.p_grid[1:-1]}
+    )
+    keep = {(d, p) for d in forged_plan.distances for p in forged_plan.p_grid}
+    rows = [
+        {**r, "seed": forged_plan.cell_seed(r["d"], r["p"])}
+        for r in good["rows"]
+        if (r["d"], r["p"]) in keep
+    ]
+    return {
+        "plan": forged_plan.to_dict(),
+        "plan_fingerprint": forged_plan.fingerprint(),
+        "rows": rows,
+        "fss": _full_fss(forged_plan, rows),
+    }
+
+
+def test_trimmed_grid_with_rederived_fingerprint_needs_the_external_fingerprint():
+    forged = _forged_trimmed(_smooth_fss_result())
+    # Ehrlich festgehalten: die Selbstkonsistenz-Pruefung KANN das nicht erkennen ...
+    assert qs.verify_result(forged) == []
+    # ... der ausserhalb der Datei festgehaltene Fingerprint schon.
+    problems = qs.verify_result(forged, registered_fingerprint=qs.REGISTERED_PLAN_FINGERPRINT)
+    assert any("not the registered plan" in m for m in problems)
+    # Positivkontrolle: der unveraenderte Lauf besteht mit demselben Fingerprint.
+    good = _smooth_fss_result()
+    assert qs.verify_result(good, registered_fingerprint=qs.REGISTERED_PLAN_FINGERPRINT) == []
+
+
+@pytest.mark.parametrize(
+    "edit,needle",
+    [
+        (lambda r: r["fss"].__setitem__("p_th_ci", [0.02912, 0.02913]), "p_th_ci"),
+        (lambda r: r["fss"].__setitem__("nu_ci", [1.19, 1.20]), "nu_ci"),
+        (lambda r: r["fss"].__setitem__("p_th_ci", None), "p_th_ci"),
+        (lambda r: r["fss"].__setitem__("seed", 1), "fss.seed"),
+        (lambda r: r["fss"].__setitem__("n_boot", 7), "fss.n_boot"),
+        (lambda r: r["fss"].__setitem__("alpha", 0.5), "fss.alpha"),
+        (lambda r: r["fss"]["point"].__setitem__("chi2_per_dof", 0.01), "chi2_per_dof"),
+        (lambda r: r["fss"]["point"].__setitem__("chi2_p_value", 1.0), "chi2_p_value"),
+        (lambda r: r["fss"]["point"].__setitem__("dof", 99), "dof"),
+    ],
+)
+def test_verify_result_checks_the_whole_fss_block(edit, needle):
+    bad = _smooth_fss_result()
+    edit(bad)
+    assert any(needle in m for m in qs.verify_result(bad))
+
+
+def test_verify_result_checks_derived_row_fields():
+    from adaptiverg_qec.qec_fss import intervals
+
+    plan = qs.SweepPlan()
+    good = _fake_result(plan)
+    for r in good["rows"]:
+        r["p_logical"] = r["k"] / r["n"]
+        r["intervals"] = intervals(r["k"], r["n"], plan.alpha)
+    assert qs.verify_result(json.loads(json.dumps(good))) == []  # ueberlebt den JSON-Roundtrip
+    bad = json.loads(json.dumps(good))
+    bad["rows"][0]["p_logical"] = 0.5
+    assert any("p_logical" in m for m in qs.verify_result(bad))
+    bad = json.loads(json.dumps(good))
+    bad["rows"][0]["intervals"]["wilson"] = [0.0, 0.0]
+    assert any("intervals" in m for m in qs.verify_result(bad))
+
+
+@pytest.mark.parametrize("field,value", [("d", 5.0), ("n", 50000.0), ("seed", "1"), ("p", 1)])
+def test_verify_result_type_checks_rows_with_and_without_fss(field, value):
+    """d=5.0 lief ohne fss-Block durch und warf mit fss-Block ein ValueError."""
+    for base in (_fake_result(qs.SweepPlan()), _smooth_fss_result()):
+        base["rows"][0][field] = value
+        assert any("rows malformed" in m for m in qs.verify_result(base))
+
+
+def test_require_fss_rejects_a_result_without_fss_block():
+    good = _fake_result(qs.SweepPlan())
+    assert qs.verify_result(good) == []
+    assert qs.verify_result(good, require_fss=True) == ["fss block missing"]
+
+
+@requires_surface
+def test_replay_detects_an_edited_count_that_verify_cannot_see():
+    """Zaehler geaendert und der FSS-Block konsistent neu gerechnet: verify_result besteht
+    (dokumentierte Grenze), der Replay der Zelle nicht."""
+    plan = qs.SweepPlan.from_dict(
+        {**qs.SweepPlan().to_dict(), "distances": [5, 7], "shots_per_cell": 2_000, "n_boot": 50}
+    )
+    res = qs.run_sweep(plan)
+    cell = (res["rows"][0]["d"], res["rows"][0]["p"])
+    assert qs.replay_mismatches(res, [cell]) == []
+    forged = json.loads(json.dumps(res))
+    forged["rows"][0]["k"] += 40
+    forged["rows"][0]["p_logical"] = forged["rows"][0]["k"] / forged["rows"][0]["n"]
+    from adaptiverg_qec.qec_fss import intervals
+
+    forged["rows"][0]["intervals"] = intervals(forged["rows"][0]["k"], plan.shots_per_cell)
+    forged["fss"] = json.loads(json.dumps(_full_fss(plan, forged["rows"])))
+    assert qs.verify_result(forged) == []
+    assert any("replay gives" in m for m in qs.replay_mismatches(forged, [cell]))
+    assert qs.replay_mismatches(res, [(99, 0.5)]) == ["cell (99, 0.5) not in result"]

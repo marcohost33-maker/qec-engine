@@ -16,3 +16,4 @@ build/
 results/selftest-ci.json
 results/qec-multiround-evidence-ci.json
 results/qec-sweep-fss-ci.json
+results/qec-fss-distance-bins-ci.json
