@@ -213,6 +213,54 @@ def test_committed_sweep_artifact_passes_hardened_verify():
     assert qs.verify_result(nan) != []
 
 
+def _committed_sweep_without_intervals() -> dict:
+    """Das committete Artefakt OHNE die gespeicherten Zell-Intervalle. Deren Pruefung ist
+    exakte Gleichheit auf scipy-Quantilen und weicht auf Windows um wenige ulp ab (gemessen
+    2026-12-04: jeffreys 0.058868554202582586 vs. gespeichert ...565); sie endet vor dem
+    CI-Block. Die Tests hier zielen nur auf die CI-Pruefung."""
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "results" / "qec-sweep-fss.json"
+    sweep = json.loads(path.read_text(encoding="utf-8"))["sweep"]
+    for r in sweep["rows"]:
+        r.pop("intervals")
+    return sweep
+
+
+@pytest.mark.parametrize("key", ["p_th_ci", "nu_ci"])
+@pytest.mark.parametrize(("factor", "accepted"), [(0.9, True), (1.1, False)])
+def test_ci_tolerance_upper_bound_is_pinned(key, factor, accepted):
+    """Pflichttest 6: eine Abweichung knapp UEBER der CI-Toleranz ist ein Befund, knapp
+    darunter nicht. Der gemessene Rundungsboden (nu_ci 1.6e-8, p_th_ci 2.9e-12) liegt weit
+    unter den 10 % Abstand zur Grenze; ein 1000x lockerer Wert faellt hier auf."""
+    sweep = _committed_sweep_without_intervals()
+    rtol, atol = qs._CI_TOL[key]
+    lo = sweep["fss"][key][0]
+    sweep["fss"][key][0] = lo + factor * (atol + rtol * abs(lo))
+    problems = qs.verify_result(sweep, require_fss=True)
+    if accepted:
+        assert problems == []
+    else:
+        assert len(problems) == 1 and problems[0].startswith(f"stored {key}=")
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf")])
+def test_ci_check_rejects_non_finite_endpoints(bad):
+    sweep = _committed_sweep_without_intervals()
+    sweep["fss"]["nu_ci"][1] = bad
+    problems = qs.verify_result(sweep, require_fss=True)
+    assert len(problems) == 1 and problems[0].startswith("stored nu_ci=")
+
+
+def test_matches_fails_closed_on_non_finite_operands():
+    inf, nan = float("inf"), float("nan")
+    assert qs._matches(1.0, 1.0 + 1e-7, 0.0, rtol=1e-6)  # Positivkontrolle
+    assert not qs._matches(1.0, 1.0 + 1e-5, 0.0, rtol=1e-6)
+    # Mit rtol > 0 waere die Grenze sonst inf und inf <= inf ein Freipass.
+    for s, e in ((inf, inf), (1.0, inf), (inf, 1.0), (nan, 1.0), (1.0, nan), (-inf, -inf)):
+        assert not qs._matches(s, e, 1e-9, rtol=1e-6)
+
+
 def test_analysis_streams_are_domain_separated():
     plan = qs.SweepPlan()
     cell_seeds = {plan.cell_seed(d, p) for d in plan.distances for p in plan.p_grid}

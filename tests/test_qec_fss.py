@@ -223,6 +223,33 @@ def test_no_drift_verdict_fails_closed_when_every_paired_refit_fails(monkeypatch
     assert not f.no_drift_verdict(blind)
 
 
+def test_no_drift_verdict_fails_closed_when_a_variant_fit_fails(monkeypatch):
+    """Codex P2 (PR #76): scheitert der Fit einer angeforderten Variante (Shift None), fehlt
+    der Vergleich -- er ist unbestimmt und darf kein Driftfrei-Urteil tragen, auch wenn die
+    uebrigen Shifts nicht signifikant sind."""
+    cells = f.repetition_fss_dataset(DS, PG, 50_000, 11)
+    clean = f.fss_systematics(cells, n_boot=50, seed=6)
+    # Positivkontrolle: alle Varianten anpassbar -> Urteil wie bisher.
+    assert all(v is not None for v in clean["variants"].values())
+    assert clean["undetermined_shifts"] == [] and f.no_drift_verdict(clean)
+
+    real, d_max = f._fit_core, max(DS)
+
+    def no_largest_d(d, p, y, w, starts, bounds):  # nur Fits mit Default-Starts ohne d_max
+        if len(starts) > 1 and d.max() < d_max:
+            return None
+        return real(d, p, y, w, starts, bounds)
+
+    monkeypatch.setattr(f, "_fit_core", no_largest_d)
+    out = f.fss_systematics(cells, n_boot=50, seed=6)
+    assert out["variants"]["drop_largest_d"] is None and out["shifts"]["drop_largest_d"] is None
+    rest = {k: s for k, s in out["shifts"].items() if k != "drop_largest_d"}
+    assert rest == {k: clean["shifts"][k] for k in rest}  # die anderen Shifts unveraendert
+    assert rest and not out["any_significant_shift"]  # die alte Lesart haette "driftfrei" gesagt
+    assert out["undetermined_shifts"] == ["drop_largest_d"]
+    assert not f.no_drift_verdict(out)
+
+
 def test_no_drift_verdict_requires_at_least_one_shift():
     out = f.fss_systematics(
         f.repetition_fss_dataset((9, 15), (0.47, 0.5, 0.53), 10_000, 1), n_boot=50, seed=1

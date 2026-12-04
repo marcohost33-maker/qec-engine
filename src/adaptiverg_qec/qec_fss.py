@@ -571,7 +571,9 @@ def fss_systematics(
 
     # Ein Shift ohne CI (alle gepaarten Refits gescheitert) ist UNBESTIMMT, nicht "nicht
     # signifikant" -- sonst bestuende ein Driftfrei-Gate, wenn das Werkzeug gar nichts misst.
-    undetermined = sorted(name for name, s in shifts.items() if s is not None and s["ci"] is None)
+    # Dasselbe gilt fuer eine Variante, deren Fit selbst scheitert (Shift None): der
+    # angeforderte Vergleich fehlt, er darf kein Driftfrei-Urteil tragen (Codex P2, PR #76).
+    undetermined = sorted(name for name, s in shifts.items() if s is None or s["ci"] is None)
     out = {
         "primary_p_th": primary["p_th"],
         "variants": variants,
@@ -602,8 +604,9 @@ def fss_systematics(
 
 
 def no_drift_verdict(systematics: dict) -> bool:
-    """Driftfrei NUR, wenn mindestens ein Shift bestimmt wurde, keiner unbestimmt ist und
-    keiner signifikant. Fail-closed gegen das stille "kein CI -> nicht signifikant"."""
+    """Driftfrei NUR, wenn mindestens ein Shift bestimmt wurde, keiner unbestimmt ist (auch
+    keine Variante, deren Fit scheiterte) und keiner signifikant. Fail-closed gegen das stille
+    "kein CI -> nicht signifikant"."""
     determined = [s for s in systematics["shifts"].values() if s is not None]
     return (
         bool(determined)

@@ -483,11 +483,12 @@ def verify_result(
     boot = fss_bootstrap(cells, n_boot=plan.n_boot, seed=plan.bootstrap_seed(), alpha=plan.alpha)
     for key in ("p_th_ci", "nu_ci"):
         stored, expected = fss.get(key), boot[key]
+        rtol, atol = _CI_TOL[key]
         ok = (
             isinstance(stored, list)
             and expected is not None
             and len(stored) == 2
-            and all(_matches(s, e, 1e-9) for s, e in zip(stored, expected, strict=True))
+            and all(_matches(s, e, atol, rtol=rtol) for s, e in zip(stored, expected, strict=True))
         )
         if not ok and not (stored is None and expected is None):
             problems.append(
@@ -522,12 +523,36 @@ def replay_mismatches(result: dict, cells: list[tuple[int, float]]) -> list[str]
 
 _ROW_KEYS = frozenset({"d", "p", "seed", "k", "n"})
 
+# Toleranz der Bootstrap-CI-Endpunkte gegen den Neu-Lauf: (rtol, atol), rtol bezogen auf die
+# OPERANDEN max(|stored|, |expected|), nicht auf ihre Differenz.
+# Rundungsboden, gemessen 2026-12-04 (PR #76, numpy 2.5.5 / scipy 1.18.1, Windows): Raten
+# y = k/n und Gewichte w je Fit relativ um rho*N(0,1) gestoert, rho = 1e-16/1e-15/1e-14
+# (je 20 Laeufe) und 1e-15 (100 Laeufe), fss_bootstrap auf results/qec-sweep-fss.json neu.
+# Max. Abweichung der Endpunkte: nu_ci 1.6e-8 (relativ 1.4e-8), p_th_ci 2.9e-12, unabhaengig
+# von rho. Der Boden ist also nicht die Kondition der Daten, sondern das Abbruchkriterium des
+# Optimierers: alle 409 Refits enden auf ftol (least_squares-Default 1e-8, status 2); jede
+# Rundungsdifferenz (BLAS-Kernel, CPU) aendert den Iterationspfad und damit den Haltepunkt.
+# Belegt in CI: Lauf 47391570088 wich bei nu_ci um 9.5e-9 ab, lokal (Windows) um 8.2e-9 --
+# beide ueber der frueheren absoluten Toleranz 1e-9, die UNTER dem Boden lag.
+# nu_ci: rtol 1e-6 = ~70x ueber dem gemessenen Boden, dieselbe Groesse wie die Punkt-Toleranz
+# fuer nu (1e-6). p_th_ci: rtol 3e-8 (= ~1e-9 absolut bei p_th ~ 0.029 wie bisher, ~300x ueber
+# dem Boden). atol nur gegen Werte nahe 0.
+_CI_TOL: dict[str, tuple[float, float]] = {
+    "p_th_ci": (3e-8, 1e-12),
+    "nu_ci": (1e-6, 1e-12),
+}
 
-def _matches(stored, expected: float, tol: float) -> bool:
-    """True nur fuer eine ENDLICHE reelle Zahl innerhalb tol -- NaN/None/str/bool fallen."""
+
+def _matches(stored, expected: float, tol: float, *, rtol: float = 0.0) -> bool:
+    """True nur fuer eine ENDLICHE reelle Zahl innerhalb ``tol + rtol*max(|stored|,
+    |expected|)`` -- NaN/inf/None/str/bool fallen, ebenso ein nicht-endliches ``expected``
+    (sonst waere mit rtol > 0 die Grenze inf und inf <= inf ein Freipass)."""
     if isinstance(stored, bool) or not isinstance(stored, (int, float)):
         return False
-    return math.isfinite(stored) and abs(float(stored) - expected) <= tol
+    s, e = float(stored), float(expected)
+    if not (math.isfinite(s) and math.isfinite(e)):
+        return False
+    return abs(s - e) <= tol + rtol * max(abs(s), abs(e))
 
 
 # =============================================================================
