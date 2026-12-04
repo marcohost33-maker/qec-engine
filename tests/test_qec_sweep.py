@@ -232,9 +232,11 @@ def _committed_sweep_without_intervals() -> dict:
 def test_ci_tolerance_upper_bound_is_pinned(key, factor, accepted):
     """Pflichttest 6: eine Abweichung knapp UEBER der CI-Toleranz ist ein Befund, knapp
     darunter nicht. Der gemessene Rundungsboden (nu_ci 1.6e-8, p_th_ci 2.9e-12) liegt weit
-    unter den 10 % Abstand zur Grenze; ein 1000x lockerer Wert faellt hier auf."""
+    unter den 10 % Abstand zur Grenze; ein 1000x lockerer Wert faellt hier auf. Die Grenze
+    steht bewusst hier im Test und wird NICHT aus ``qs._CI_TOL`` gelesen -- sonst wanderte
+    der Test mit jeder Lockerung mit und waere blind."""
     sweep = _committed_sweep_without_intervals()
-    rtol, atol = qs._CI_TOL[key]
+    rtol, atol = {"p_th_ci": (3e-8, 1e-12), "nu_ci": (1e-6, 1e-12)}[key]
     lo = sweep["fss"][key][0]
     sweep["fss"][key][0] = lo + factor * (atol + rtol * abs(lo))
     problems = qs.verify_result(sweep, require_fss=True)
