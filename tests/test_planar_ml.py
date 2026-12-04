@@ -142,6 +142,43 @@ def test_threshold_analysis_finds_planted_crossing() -> None:
         assert abs(r["p_cross"] - pc) < 5e-4, (pair, r)
     assert abs(res["collapse"]["pc"] - pc) < 5e-4
     assert abs(res["collapse"]["nu"] - nu) < 0.1
+    # positive control for the identifiability gate (Codex P2, PR #76)
+    assert res["collapse"]["status"] == "estimated"
+    assert res["collapse"]["n_boot_ok"] == res["collapse"]["n_boot"] == 30
+
+
+def _low_p_cells(nonzero: float = 0.0) -> list:
+    """Low-noise sweep: zero ML failures everywhere, except optionally one cell."""
+    ps = [0.010, 0.015, 0.020, 0.025, 0.030]
+    return [
+        M.DecoderCell(
+            d=d, p=p, shots=1000, ml_fail=nonzero if (d, p) == (5, 0.030) else 0.0, ml_ties=0,
+            mwpm_fail=float("nan"), both_fail=float("nan"), wall_seconds=0.0,
+        )
+        for d in (5, 7, 9)
+        for p in ps
+    ]  # fmt: skip
+
+
+def test_all_zero_sweep_collapse_is_undetermined() -> None:
+    """Codex P2 (PR #76): zero failures in every cell carry no threshold information. The
+    fit used to report its initialization (pc = mean(ps) = 0.02, nu = 1.5) with zero-width
+    bootstrap CIs; it must report an undetermined collapse instead."""
+    c = M.threshold_analysis(_low_p_cells(), which="ml", n_boot=40, seed=1)["collapse"]
+    assert c["status"] == "undetermined"
+    assert c["identifiable"] is False
+    assert c["n_boot_ok"] == 0
+    for k in ("pc", "nu", "pc_ci_lo", "pc_ci_hi", "pc_boot_se", "nu_ci_lo", "nu_ci_hi"):
+        assert math.isnan(c[k]), (k, c[k])
+
+
+def test_unidentifiable_bootstrap_replicates_do_not_count() -> None:
+    """One cell with a single failure: the point fit is locally identified, but about a
+    third of the binomial replicates resample that cell to 0 -> all-zero replicate, which
+    must count as a failed refit, not as a confirmation of the warm start."""
+    c = M.threshold_analysis(_low_p_cells(nonzero=1.0), which="ml", n_boot=200, seed=3)["collapse"]
+    assert c["status"] == "estimated"
+    assert 0 < c["n_boot_ok"] < c["n_boot"] == 200
 
 
 @pytest.mark.parametrize(

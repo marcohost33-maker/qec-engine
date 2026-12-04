@@ -524,11 +524,61 @@ def crossing_point(
 @dataclass(frozen=True)
 class CollapseFit:
     pc: float
+    """Fitted p_c; ``nan`` when (p_c, nu) are not identifiable from the data."""
     nu: float
+    """Fitted nu; ``nan`` when (p_c, nu) are not identifiable from the data."""
     chi2_dof: float
     coef: tuple[float, ...]
     n_points: int
     success: bool
+    """Optimizer convergence only. A usable estimate needs ``success and identifiable``."""
+    identifiable: bool = False
+    """True only if (p_c, nu) are locally identified (:func:`_collapse_identifiable`)."""
+
+
+# Identifiability of (p_c, nu) in the collapse (Codex review PR #76): smallest singular value
+# of the (p_c, nu)-columns of the ANALYTIC residual Jacobian, profiled over the polynomial
+# coefficients (projected onto the orthogonal complement of their columns) and scaled by the
+# parameter scale (ptp(ps) for p_c, 1 for nu). Reference size is ||y/sigma||, the OPERANDS of
+# the residuals: rounding of the fitted coefficients scales with |y|. Measured on 0ec5dac:
+# constant data (no information; c = 1e-6..1e6) give s_min/||y/sigma|| <= 1.2e-16, all-zero
+# data give exactly 0 (= 0 * ref, rejected by the strict ">"); a planted threshold gives
+# 3.2e-3 (4.2e-9 after shifting y by +1e6), the committed planar ML/MWPM data 2.2e-2/2.4e-2.
+# 1e-12 leaves about four decades on both sides.
+_COLLAPSE_IDENT_RTOL = 1e-12
+
+
+def _collapse_identifiable(
+    ps: np.ndarray,
+    Ls: np.ndarray,
+    y: np.ndarray,
+    sigma: np.ndarray,
+    pc: float,
+    nu: float,
+    coef: np.ndarray,
+    norm: float,
+) -> bool:
+    """True only if (p_c, nu) are locally identified at the fitted point.
+
+    Fail-closed: all-zero data (s_min = 0 = ref), rank loss, and NaN/inf anywhere give
+    False, because the accepting branch hangs on a strict ``>`` that must be TRUE.
+    Non-finite intermediates are handled by the explicit check below, so a caller's strict
+    ``np.errstate`` must not turn them into an exception.
+    """
+    with np.errstate(all="ignore"):
+        lp = Ls ** (1.0 / nu)
+        z = (ps - pc) * lp * norm
+        dp = np.polynomial.polynomial.polyval(z, np.polynomial.polynomial.polyder(coef))
+        j_theta = np.column_stack(
+            [-dp * lp * norm / sigma * float(np.ptp(ps)), -dp * z * np.log(Ls) / (nu * nu) / sigma]
+        )
+        j_coef = np.column_stack([z**k / sigma for k in range(coef.size)])
+    if not (np.all(np.isfinite(j_theta)) and np.all(np.isfinite(j_coef))):
+        return False
+    q, _ = np.linalg.qr(j_coef)
+    s = np.linalg.svd(j_theta - q @ (q.T @ j_theta), compute_uv=False)
+    ref = float(np.linalg.norm(y / sigma))
+    return bool(s.size == 2 and s[-1] > _COLLAPSE_IDENT_RTOL * ref)
 
 
 def fit_collapse(
@@ -574,13 +624,20 @@ def fit_collapse(
         resid, np.concatenate([[pc_start, nu0], a0]), bounds=(lo, hi), x_scale="jac"
     )
     dof = ps.size - n_par
+    # A converged optimizer is not an estimate: with no p-dependence in the data (e.g. zero
+    # failures in every cell) every (pc, nu) has the same residual and the optimizer returns
+    # its start. Such a fit reports nan, never the initialization.
+    identifiable = _collapse_identifiable(
+        ps, Ls, y, sigma, float(res.x[0]), float(res.x[1]), res.x[2:], norm
+    )
     return CollapseFit(
-        pc=float(res.x[0]),
-        nu=float(res.x[1]),
+        pc=float(res.x[0]) if identifiable else float("nan"),
+        nu=float(res.x[1]) if identifiable else float("nan"),
         chi2_dof=float(np.sum(res.fun**2) / dof),
         coef=tuple(float(a) for a in res.x[2:]),
         n_points=int(ps.size),
         success=bool(res.success),
+        identifiable=identifiable,
     )
 
 
@@ -694,21 +751,26 @@ def bootstrap_collapse(
     )
     sigma = np.nanstd(Yb, axis=0, ddof=1)
     fit = fit_collapse(P, LL, Y, sigma, pc0=pc0, nu0=nu0, deg=deg)
+    determined = fit.success and fit.identifiable
     pcs, nus = [], []
-    for yb in Yb:
+    # An undetermined point fit has no warm start and no CI: every replicate counts as failed
+    # (no zero-width CI from identical, information-free replicates).
+    for yb in Yb if determined else ():
         if np.all(np.isfinite(yb)):
             f = fit_collapse(P, LL, yb, sigma, pc0=fit.pc, nu0=fit.nu, deg=deg)
-            if f.success:
+            if f.success and f.identifiable:
                 pcs.append(f.pc)
                 nus.append(f.nu)
     pc_lo, pc_hi, pc_se = _percentiles(np.asarray(pcs))
     nu_lo, nu_hi, nu_se = _percentiles(np.asarray(nus))
     return {
-        "pc": fit.pc,
+        "status": "estimated" if determined else "undetermined",
+        "identifiable": fit.identifiable,
+        "pc": fit.pc if determined else float("nan"),
         "pc_ci_lo": pc_lo,
         "pc_ci_hi": pc_hi,
         "pc_boot_se": pc_se,
-        "nu": fit.nu,
+        "nu": fit.nu if determined else float("nan"),
         "nu_ci_lo": nu_lo,
         "nu_ci_hi": nu_hi,
         "nu_boot_se": nu_se,
@@ -716,6 +778,7 @@ def bootstrap_collapse(
         "n_points": fit.n_points,
         "poly_deg": deg,
         "n_boot_ok": len(pcs),
+        "n_boot": n_boot,
         "Ls": Ls,
     }
 

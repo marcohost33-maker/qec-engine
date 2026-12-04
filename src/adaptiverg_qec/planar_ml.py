@@ -57,7 +57,15 @@ from pathlib import Path
 
 import numpy as np
 
-from .rbim_fss import LITERATURE_NU, LITERATURE_PC, _environment, crossing_point, fit_collapse
+from .rbim_fss import (
+    LITERATURE_NU,
+    LITERATURE_PC,
+    _environment,
+    _json_safe,
+    _percentiles,
+    crossing_point,
+    fit_collapse,
+)
 from .rbim_scan import _float64_words
 
 __all__ = [
@@ -401,26 +409,37 @@ def threshold_analysis(
     Y = np.array([rate[k] for k in keys])
     S = np.array([_jeffreys_se(k_of[k], by[k].shots) for k in keys])
     fit = fit_collapse(P, D, Y, S, pc0=float(np.mean(ps)), nu0=1.5, deg=deg)
+    # Codex review PR #76: a converged fit on data without threshold information (e.g. zero
+    # failures in every cell) returned its initialization with zero-width CIs. Only a
+    # converged AND identifiable fit is an estimate; an undetermined point fit gets no
+    # bootstrap (every replicate counts as failed) and nan everywhere.
+    determined = fit.success and fit.identifiable
     pcs, nus = [], []
-    for br in boot_rates:
+    for br in boot_rates if determined else ():
         f = fit_collapse(P, D, np.array([br[k] for k in keys]), S, pc0=fit.pc, nu0=fit.nu, deg=deg)
-        if f.success:
+        if f.success and f.identifiable:
             pcs.append(f.pc)
             nus.append(f.nu)
+    pc_lo, pc_hi, pc_se = _percentiles(np.asarray(pcs))
+    nu_lo, nu_hi, nu_se = _percentiles(np.asarray(nus))
     return {
         "crossings": crossings,
         "collapse": {
-            "pc": fit.pc,
-            "pc_ci_lo": float(np.percentile(pcs, 2.5)),
-            "pc_ci_hi": float(np.percentile(pcs, 97.5)),
-            "pc_boot_se": float(np.std(pcs, ddof=1)),
-            "nu": fit.nu,
-            "nu_ci_lo": float(np.percentile(nus, 2.5)),
-            "nu_ci_hi": float(np.percentile(nus, 97.5)),
-            "nu_boot_se": float(np.std(nus, ddof=1)),
+            "status": "estimated" if determined else "undetermined",
+            "identifiable": fit.identifiable,
+            "pc": fit.pc if determined else float("nan"),
+            "pc_ci_lo": pc_lo,
+            "pc_ci_hi": pc_hi,
+            "pc_boot_se": pc_se,
+            "nu": fit.nu if determined else float("nan"),
+            "nu_ci_lo": nu_lo,
+            "nu_ci_hi": nu_hi,
+            "nu_boot_se": nu_se,
             "chi2_dof": fit.chi2_dof,
             "n_points": fit.n_points,
             "poly_deg": deg,
+            "n_boot_ok": len(pcs),
+            "n_boot": n_boot,
             "ds": ds,
         },
     }
@@ -575,8 +594,11 @@ def _main(argv: Sequence[str] | None = None) -> int:
     report["wall_seconds_total"] = time.perf_counter() - t0
     report["command"] = "python -m adaptiverg_qec.planar_ml " + " ".join(raw)
     a.json.parent.mkdir(parents=True, exist_ok=True)
-    a.json.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({k: report[k] for k in report if k in ("ml", "mwpm")}, indent=2))
+    # Strict JSON: an undetermined collapse is null, never the non-standard NaN token.
+    report = _json_safe(report)
+    a.json.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    summary = {k: report[k] for k in report if k in ("ml", "mwpm")}
+    print(json.dumps(summary, indent=2, allow_nan=False))
     print(f"wrote {a.json}")
     return 0
 

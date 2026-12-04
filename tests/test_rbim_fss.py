@@ -176,6 +176,7 @@ def test_crossing_point_recovers_planted_pc() -> None:
 def test_collapse_recovers_planted_pc_and_nu() -> None:
     cells = _synthetic_cells(noise=0.02, seed=4)
     res = F.bootstrap_collapse(cells, obs="u4", n_boot=60, seed=5, deg=5)
+    assert res["status"] == "estimated" and res["n_boot_ok"] == res["n_boot"] == 60, res
     assert abs(res["pc"] - PC_TRUE) < 0.002, res
     assert abs(res["nu"] - NU_TRUE) < 0.25, res
     assert res["pc_ci_lo"] <= PC_TRUE <= res["pc_ci_hi"], res
@@ -206,6 +207,82 @@ def test_collapse_input_validation() -> None:
         F.fit_collapse(ps, np.repeat([8, 16], 5), ones, 0 * ones, pc0=0.11, nu0=1.5)
     with pytest.raises(ValueError, match="more than"):
         F.fit_collapse(ps[:5], np.repeat([8, 16], 5)[:5], ones[:5], ones[:5], pc0=0.11, nu0=1.5)
+
+
+# --- Codex P2 (PR #76): a converged collapse without information is not an estimate --------
+_PS_ID = np.repeat(np.linspace(0.095, 0.125, 7), 4)
+_LS_ID = np.tile([6.0, 8.0, 10.0, 12.0], 7)
+_G_ID = np.tanh((_PS_ID - 0.109) * _LS_ID ** (1 / 1.53) * 3)
+
+
+@pytest.mark.parametrize(
+    "y",
+    [
+        np.zeros(28),  # zero failures everywhere: residual identical for every (pc, nu)
+        np.full(28, 0.3),
+        np.full(28, 1e-30),
+        np.full(28, 1e30),
+        # 0.1 + 0.2 != 0.3 in binary64: a rounding-sized "signal" is no information
+        np.where(np.arange(28) % 3 == 0, 0.1 + 0.2, 0.3),
+    ],
+)
+def test_fit_collapse_without_information_is_not_identifiable(y: np.ndarray) -> None:
+    sigma = np.full(28, 0.02) * (float(np.max(np.abs(y))) or 1.0)
+    f = F.fit_collapse(_PS_ID, _LS_ID, y, sigma, pc0=0.11, nu0=1.5)
+    assert f.success  # the optimizer "converges" -- that alone was the bug
+    assert f.identifiable is False
+    assert math.isnan(f.pc) and math.isnan(f.nu)
+
+
+@pytest.mark.parametrize(
+    ("shift", "scale"),
+    [(0.0, 1.0), (10.0, 1.0), (1e6, 1.0), (-1e3, 1.0), (0.0, 1e-30), (0.0, 1e30)],
+)
+def test_collapse_identifiability_is_location_and_scale_invariant(shift, scale) -> None:
+    """Metamorphic (toleranz-und-nan-gate): the same threshold signal stays identified
+    under y + c and (y, sigma) * k, and under a permutation of the points."""
+    y = (1.3 + 0.4 * _G_ID + shift) * scale
+    sigma = np.full(28, 0.02) * scale
+    f = F.fit_collapse(_PS_ID, _LS_ID, y, sigma, pc0=0.11, nu0=1.5)
+    assert f.success and f.identifiable
+    assert abs(f.pc - 0.109) < 1e-3, f
+    perm = np.random.default_rng(0).permutation(28)
+    g = F.fit_collapse(_PS_ID[perm], _LS_ID[perm], y[perm], sigma[perm], pc0=0.11, nu0=1.5)
+    assert g.identifiable
+
+
+def test_collapse_identifiability_tolerance_is_not_blind() -> None:
+    """Pins the tolerance from above: a threshold signal of relative size 1e-9 (seven
+    decades above binary64 rounding of y ~ 1) is information; 1e-13 (~450 eps) is not."""
+    for a, expected in ((1e-9, True), (1e-13, False)):
+        f = F.fit_collapse(
+            _PS_ID, _LS_ID, 1.0 + a * _G_ID, np.full(28, 0.02 * a), pc0=0.11, nu0=1.5
+        )
+        assert f.identifiable is expected, (a, f)
+
+
+def test_collapse_identifiable_nan_is_fail_closed() -> None:
+    args = (_PS_ID, _LS_ID, np.ones(28), np.full(28, 0.02), 0.11, 1.5)
+    norm = 1.0 / (float(np.ptp(_PS_ID)) * 9.0 ** (1 / 1.5))
+    assert F._collapse_identifiable(*args, np.array([1.0, 0.5, 0.1, 0.0]), norm)
+    with np.errstate(all="raise"):  # strict caller FP policy: fail-closed, no exception
+        for bad in (np.array([1.0, np.nan, 0.1, 0.0]), np.array([1.0, np.inf, 0.1, 0.0])):
+            assert F._collapse_identifiable(*args, bad, norm) is False
+        good = np.array([1.0, 0.5, 0.1, 0.0])
+        assert F._collapse_identifiable(*args, good, float("nan")) is False
+
+
+def test_bootstrap_collapse_without_signal_is_undetermined() -> None:
+    """Every cell has the same U4 (same per-realisation m4 noise): no p- or L-dependence.
+    The bootstrap sigma is positive, but the collapse must not report pc/nu or a CI."""
+    cells = _synthetic_cells(noise=0.0, seed=0, Ls=(8, 12))
+    m4 = 1.5 + 0.05 * np.random.default_rng(1).standard_normal(cells[0].n_disorder)
+    flat = [F.CellSamples(**{**c.__dict__, "m4": m4, "q4": m4}) for c in cells]
+    res = F.bootstrap_collapse(flat, obs="u4", n_boot=20, seed=2, deg=3)
+    assert res["status"] == "undetermined" and res["identifiable"] is False
+    assert res["n_boot_ok"] == 0
+    for k in ("pc", "nu", "pc_ci_lo", "pc_ci_hi", "nu_ci_lo", "nu_ci_hi"):
+        assert math.isnan(res[k]), (k, res[k])
 
 
 def test_grid_must_be_complete() -> None:
