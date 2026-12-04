@@ -452,3 +452,95 @@ für die committete Datei ist dieser Wert:
 Nachprüfbar mit `sha256sum spec/AdaptiveRG_QEC_Engine_Spec_v1_0_hardened.pdf` (Arbeitsbaum) bzw.
 `git cat-file blob HEAD:spec/AdaptiveRG_QEC_Engine_Spec_v1_0_hardened.pdf | sha256sum`. Der
 `.docx`-Wert der Tabelle (`c45d806f…59d5c`) stimmt.
+
+---
+
+## Lineage-Append — 2026-09-25: Issue #43 Nishimori-`p_c` Research-Gate (Inkr.5)
+
+- **Literaturanker (V1, peer-reviewed):** Hasenbusch, Parisen Toldin, Pelissetto, Vicari,
+  *Multicritical Nishimori point in the phase diagram of the ±J Ising model on a square lattice*,
+  Phys. Rev. E 77, 051115 (2008), doi:10.1103/PhysRevE.77.051115 — `p* = 0.89081(7)` in der
+  +J-Konvention, also `p_c = 1 − p* = 0.10919(7)`; `y_1 = 0.655(15)` → `nu = 1/y_1 ≈ 1.53(4)`.
+  Honecker, Picco, Pujol, PRL 87, 047201 (2001): `p_c = 0.1094(2)` (Transfermatrix,
+  Domain-Wall-Freie-Energie). Beide als **Anker**, nicht als Unit-Test.
+- **Exakte Nishimori-Identitäten:** H. Nishimori, Prog. Theor. Phys. 66, 1169 (1981):
+  `[<H>] = −N_B tanh(beta_N)` und `[<s_i s_j>] = [<s_i s_j>^2]` auf der Nishimori-Linie →
+  Orakel `[<E>]/N = −2(1−2p)` und `[<m^2>] = [<q^2>]` in `rbim_fss.py`.
+- **Planted/aligned Start:** Gauge-Argument (Nishimori-Linie = planted Ensemble); „quiet
+  planting": Krzakala & Zdeborová, PRL 102, 238701 (2009). Genutzt als Startbedingung, deren
+  `m^2` von oben relaxiert (Bracket gegen den hot Start von unten).
+- **Coset ↔ RBIM-Mapping:** Dennis, Kitaev, Landahl, Preskill, J. Math. Phys. 43, 4452 (2002).
+  Exakte ML-Dekodierung per Transfer-Matrix (`planar_ml.py`); für größere d approximiert die
+  Literatur per MPS: Bravyi, Suchara, Vargo, PRA 90, 032326 (2014) (NICHT implementiert).
+- **Web-Recherche 2026-09-25** (Anker bestätigt): APS-Abstract PRE 77, 051115; arXiv
+  cond-mat/0010143 (Honecker et al.). arXiv/archive.org waren vom Egress-Proxy blockiert —
+  Volltexte daher nicht eingesehen; nur Abstract-Werte verwendet.
+- **Eigene, reproduzierbare Evidenz:** `results/rbim-nishimori-fss-mc.json`,
+  `results/planar-ml-threshold.json` (Kommandos im jeweiligen `command`-Feld).
+
+*Claude Code | 2026-09-25 | Inkr.5-Append | Claim-Tier: FSS-supported simulation, small L/d*
+
+---
+
+## Lineage-Append — 2026-11-03: vorregistrierter Sweep + Bootstrap-FSS (Inkrement 3.4)
+
+- **FSS-Ansatz** `p_L = A + Bx + Cx²`, `x = (p − p_th) d^{1/ν}` und MWPM-Schwelle ≈ 2.9 % unter
+  phenomenological noise (Bitflip p je Daten-Qubit und Runde, Messfehler q = p): C. Wang,
+  J. Harrington, J. Preskill, *Confinement-Higgs transition in a disordered gauge theory and the
+  accuracy threshold for quantum memory*, Ann. Phys. 303, 31–58 (2003),
+  doi:10.1016/S0003-4916(02)00019-2, arXiv:quant-ph/0207088. Der 2.9-%-Wert ist in dieser Sitzung
+  über Sekundärquellen bestätigt (u.a. J. P. Bonilla Ataides et al., *The XZZX surface code*,
+  Nat. Commun. 12, 2172 (2021), dort als Schwelle des konventionellen Matching-Decoders unter phenomenological noise genannt); arXiv war aus der
+  Sandbox nicht erreichbar, Primärtext daher NICHT selbst gelesen.
+- **Optimaler (RPGM/Nishimori-)Wert** ≈ 3.3 %: T. Ohno, G. Arakawa, I. Ichinose, T. Matsui,
+  *Phase structure of the random-plaquette Z2 gauge model*, Nucl. Phys. B 697, 462 (2004),
+  arXiv:quant-ph/0401101. Nur als Obergrenze für MWPM benutzt (Gate S4).
+- **Binomial-Intervalle:** L. D. Brown, T. T. Cai, A. DasGupta, *Interval estimation for a binomial
+  proportion*, Statist. Sci. 16(2), 101–133 (2001), doi:10.1214/ss/1009213286 (Wilson,
+  Jeffreys mit Randkonvention, Wald-Versagen).
+- **Variable Projection** für die linearen Parameter A, B, C: G. H. Golub, V. Pereyra, SIAM J.
+  Numer. Anal. 10(2), 413–432 (1973), doi:10.1137/0710036.
+- **Stim-Konvention:** `Circuit.generated(before_round_data_depolarization=p)` setzt
+  `DEPOLARIZE1(p)` (X, Y, Z je p/3) — im generierten Circuit-Text geprüft; deshalb die
+  Konvertierung auf `X_ERROR(p)`. Eine öffentliche Stim/PyMatching-Reproduktion
+  (github.com/ElinaMa500/surface-code-threshold) meldet ~3.9 % — konsistent mit genau diesem
+  Konventionsunterschied (V4, nur als Warnbeispiel).
+
+---
+
+## Lineage-Append — 2026-11-04: Selbst-Review Inkrement 3.4 (Systematik, X/Z-Kanal)
+
+- **Bootstrap erfasst nur Sampling-Rauschen**, nicht Finite-Size-/Fenster-/Ansatz-Systematik:
+  so ausdrücklich in *Plaquette: A hardware-aware design platform for fault-tolerant quantum
+  computers*, arXiv:2607.08767 (V3). Daher `fss_systematics`.
+- **Ansatz erst ab d ≈ 7 verlässlich; quadratische Skalierungsfunktion**: A. M. Stephens,
+  *Fault-tolerant thresholds for quantum error correction with the surface code*, Phys. Rev. A
+  89, 022321 (2014), arXiv:1311.5003 (V1). Begründet den Distanz-Bin `drop_smallest_d`.
+- **Fit in Bins wachsender Distanz statt expliziter Korrekturterm** (Korrektur nahe p_th schwer
+  extrahierbar): arXiv:2401.04008, *Exact results on finite size corrections for surface codes
+  tailored to biased noise* (V1/V3). Begründet die Bin-Varianten statt eines D·d^(−1/μ)-Terms.
+- **Case-Resampling der (p, L)-Paare** als zweite Unsicherheit: Bonilla Ataides et al. bzw. die
+  Biased-noise-Literatur (arXiv:1708.08474, Tuckett et al., PRL 120, 050505 (2018)) (V1).
+- Eigene Ergänzung (kein Literaturzitat): die Shifts werden GEPAART gebootstrapt, weil eine
+  Teilmenge auch ohne Drift streut (am driftfreien Repetition-Orakel gemessen ~1e-3 bei einer
+  statistischen Halbbreite von 1.4e-3); ein Max-Shift ohne Paarung würde Rauschen als
+  Systematik ausweisen.
+
+
+---
+
+## Lineage-Append — 2026-12-02: Adjudikation #67/#44, Distanz-Bins, Verifikations-Härtung
+
+- **Distanz-Bins statt explizitem Korrekturterm**: arXiv:2401.04008 (bereits oben, V1/V3) —
+  jetzt als eigene Diagnose `qec_fss_bins.distance_bin_sequence` mit gepaartem Bootstrap-Trend.
+- **Leave-one-distance-out-Jackknife als Systematik-Maß für Threshold-Fits**: arXiv:2609.40279
+  — **nur über die Such-Zusammenfassung gesehen, Volltext nicht geprüft (V4)**; die Methode
+  selbst ist Standard-Jackknife und im Code gegen explizite Teil-Fits getestet, sie hängt nicht
+  an diesem Zitat.
+- **Nishimori-Anker**: `p_c = 0.10919(7)`, `nu = 1.53(4)`, Hasenbusch, Parisen Toldin,
+  Pelissetto, Vicari, PRE 77, 051115 (2008) (V1) — in B5 nur als Post-hoc-Konsistenzprüfung.
+- **Bonferroni über die Fit-Varianten**: Standard-Mehrfachtest-Korrektur (Dunn 1961); eigene
+  Entscheidung, weil EIN Driftverdikt aus m=3 Varianten gebildet wird.
+- Eigene Befunde (kein Zitat): Vorzeichen der Kreuzungsdrift am Repetition-Orakel
+  (`1/2 − c/√(d1 d2)`, steigend mit d) hergeleitet und in B2 geprüft; das committete
+  RBIM-Artefakt stammte vom Metropolis-Kern und wurde mit dem Heat-Bath-Kern neu erzeugt.

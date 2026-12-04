@@ -1,0 +1,1270 @@
+{
+  "tool": "adaptiverg_qec.qec_fss_bins.build_evidence",
+  "inputs": {
+    "planar_ml": {
+      "path": "results/planar-ml-threshold.json",
+      "sha256": "dae966e9d0d4e3034971d7ab8671a4323b8a0ce381bf35f050b238560541504a"
+    },
+    "sweep": {
+      "path": "results/qec-sweep-fss.json",
+      "sha256": "632e40381e8d4212414a303b362663231152da37dcc6ec3876f52dcc8e040d98"
+    }
+  },
+  "n_boot": 1000,
+  "gates": [
+    {
+      "id": "B1",
+      "name": "drift-free repetition oracle (exact p_th = 1/2): trend determined on 3/3 datasets, at most 1 of 3 flagged at the 5 % level, largest-distance bin CI covers 1/2 on >= 2/3",
+      "status": "PASS",
+      "runs": [
+        {
+          "dataset_seed": 21,
+          "bins": [
+            {
+              "d_min": 9,
+              "distances": [
+                9,
+                15,
+                21,
+                27,
+                33
+              ],
+              "n_cells": 35,
+              "p_th": 0.4998703098430152,
+              "p_th_ci": [
+                0.4987865618904991,
+                0.5009354198095406
+              ],
+              "nu": 2.1560980204429026,
+              "nu_ci": [
+                2.038844548688863,
+                2.2671435990920497
+              ],
+              "chi2_per_dof": 1.062292755778533,
+              "chi2_p_value": 0.373654895254641,
+              "p_th_in_window": true,
+              "at_parameter_bound": false,
+              "fit_success_fraction": 1.0,
+              "determined": true
+            },
+            {
+              "d_min": 15,
+              "distances": [
+                15,
+                21,
+                27,
+                33
+              ],
+              "n_cells": 28,
+              "p_th": 0.49966030617000656,
+              "p_th_ci": [
+                0.4979531797182616,
+                0.5013237189896813
+              ],
+              "nu": 2.1567705913955906,
+              "nu_ci": [
+                1.9839199744974227,
+                2.3406788178736253
+              ],
+              "chi2_per_dof": 1.117967992523643,
+              "chi2_p_value": 0.31458801118065316,
+              "p_th_in_window": true,
+              "at_parameter_bound": false,
+              "fit_success_fraction": 1.0,
+              "determined": true
+            },
+            {
+              "d_min": 21,
+              "distances": [
+                21,
+                27,
+                33
+              ],
+              "n_cells": 21,
+              "p_th": 0.5011011719455896,
+              "p_th_ci": [
+                0.4983240517935493,
+                0.5038836499299567
+              ],
+              "nu": 2.124050421671262,
+              "nu_ci": [
+                1.8701561944638434,
+                2.4611898213635874
+              ],
+              "chi2_per_dof": 1.3712552106875888,
+              "chi2_p_value": 0.1451367168909016,
+              "p_th_in_window": true,
+              "at_parameter_bound": false,
+              "fit_success_fraction": 1.0,
+              "determined": true
+            }
+          ],
+          "trend": {
+            "from_d_min": 9,
+            "to_d_min": 21,
+            "determined": true,
+            "delta": 0.0012308621025743371,
+            "ci": [
+              -0.0014552101915545664,
+              0.003501436329119009
+            ],
+            "paired_fraction": 1.0,
+            "significant": false
+          },
+          "monotone_point_estimates": "none",
+          "n_boot": 1000,
+          "seed": 121,
+          "alpha": 0.05,
+          "min_distances": 3,
+          "method": "leading-order fit on d >= d_min for each d_min; all bins refit on the same parametric resample k* ~ Binomial(n, k/n); trend = paired difference last - first"
+        },
+        {
+          "dataset_seed": 22,
+          "bins": [
+            {
+              "d_min": 9,
+              "distances": [
+                9,
+                15,
+                21,
+                27,
+                33
+              ],
+              "n_cells": 35,
+              "p_th": 0.4997826678608679,
+              "p_th_ci": [
+                0.4986678147489292,
+                0.5008471829726969
+              ],
+              "nu": 2.1123929986693084,
+              "nu_ci": [
+                2.009759359950666,
+                2.2308271074899872
+              ],
+              "chi2_per_dof": 1.5928374074852452,
+              "chi2_p_value": 0.02082620705801441,
+              "p_th_in_window": true,
+              "at_parameter_bound": false,
+              "fit_success_fraction": 1.0,
+              "determined": true
+            },
+            {
+              "d_min": 15,
+              "distances": [
+                15,
+                21,
+                27,
+                33
+              ],
+              "n_cells": 28,
+              "p_th": 0.4993409200251293,
+              "p_th_ci": [
+                0.4977202791661662,
+                0.5009898602549345
+              ],
+              "nu": 2.1964370714165367,
+              "nu_ci": [
+                2.0313284777347516,
+                2.389062885825157
+              ],
+              "chi2_per_dof": 1.1675628942654286,
+              "chi2_p_value": 0.2622336111074398,
+              "p_th_in_window": true,
+              "at_parameter_bound": false,
+              "fit_success_fraction": 1.0,
+              "determined": true
+            },
+            {
+              "d_min": 21,
+              "distances": [
+                21,
+                27,
+                33
+              ],
+              "n_cells": 21,
+              "p_th": 0.5008702390664135,
+              "p_th_ci": [
+                0.49821505629298635,
+                0.503864175164259
+              ],
+              "nu": 2.3178436999102043,
+              "nu_ci": [
+                2.015496235208472,
+                2.698136676568119
+              ],
+              "chi2_per_dof": 1.2849095683152179,
+              "chi2_p_value": 0.19610985968747918,
+              "p_th_in_window": true,
+              "at_parameter_bound": false,
+              "fit_success_fraction": 1.0,
+              "determined": true
+            }
+          ],
+          "trend": {
+            "from_d_min": 9,
+            "to_d_min": 21,
+            "determined": true,
+            "delta": 0.00108757120554559,
+            "ci": [
+              -0.001397341629611726,
+              0.003686620639918789
+            ],
+            "paired_fraction": 1.0,
+            "significant": false
+          },
+          "monotone_point_estimates": "none",
+          "n_boot": 1000,
+          "seed": 122,
+          "alpha": 0.05,
+          "min_distances": 3,
+          "method": "leading-order fit on d >= d_min for each d_min; all bins refit on the same parametric resample k* ~ Binomial(n, k/n); trend = paired difference last - first"
+        },
+        {
+          "dataset_seed": 23,
+          "bins": [
+            {
+              "d_min": 9,
+              "distances": [
+                9,
+                15,
+                21,
+                27,
+                33
+              ],
+              "n_cells": 35,
+              "p_th": 0.49988328103161656,
+              "p_th_ci": [
+                0.4987422732483838,
+                0.5009061835683142
+              ],
+              "nu": 2.1337848299107494,
+              "nu_ci": [
+                2.0246260881700264,
+                2.2518881069262244
+              ],
+              "chi2_per_dof": 1.045779237566401,
+              "chi2_p_value": 0.3972215783656623,
+              "p_th_in_window": true,
+              "at_parameter_bound": false,
+              "fit_success_fraction": 1.0,
+              "determined": true
+            },
+            {
+              "d_min": 15,
+              "distances": [
+                15,
+                21,
+                27,
+                33
+              ],
+              "n_cells": 28,
+              "p_th": 0.5001343273225751,
+              "p_th_ci": [
+                0.49857897941724005,
+                0.5015850355207204
+              ],
+              "nu": 2.0389360098973803,
+              "nu_ci": [
+                1.900236563702549,
+                2.202342281776075
+              ],
+              "chi2_per_dof": 1.1094196858010457,
+              "chi2_p_value": 0.32420850567111614,
+              "p_th_in_window": true,
+              "at_parameter_bound": false,
+              "fit_success_fraction": 1.0,
+              "determined": true
+            },
+            {
+              "d_min": 21,
+              "distances": [
+                21,
+                27,
+                33
+              ],
+              "n_cells": 21,
+              "p_th": 0.500208042359035,
+              "p_th_ci": [
+                0.4971248991018899,
+                0.5030884354757051
+              ],
+              "nu": 2.3505841827108593,
+              "nu_ci": [
+                2.047412971653139,
+                2.742832204769566
+              ],
+              "chi2_per_dof": 1.1076503272651332,
+              "chi2_p_value": 0.3404010120923175,
+              "p_th_in_window": true,
+              "at_parameter_bound": false,
+              "fit_success_fraction": 1.0,
+              "determined": true
+            }
+          ],
+          "trend": {
+            "from_d_min": 9,
+            "to_d_min": 21,
+            "determined": true,
+            "delta": 0.00032476132741848796,
+            "ci": [
+              -0.0023779541158544704,
+              0.003165061494691551
+            ],
+            "paired_fraction": 1.0,
+            "significant": false
+          },
+          "monotone_point_estimates": "increasing",
+          "n_boot": 1000,
+          "seed": 123,
+          "alpha": 0.05,
+          "min_distances": 3,
+          "method": "leading-order fit on d >= d_min for each d_min; all bins refit on the same parametric resample k* ~ Binomial(n, k/n); trend = paired difference last - first"
+        }
+      ],
+      "false_alarms": 0
+    },
+    {
+      "id": "B2",
+      "name": "known finite-size drift (curves shifted by c/d, c=0.3): trend significant and positive (crossings at 1/2 - c/sqrt(d1 d2) rise toward 1/2 with d_min) on 3/3 datasets",
+      "status": "PASS",
+      "c": 0.3,
+      "runs": [
+        {
+          "dataset_seed": 21,
+          "bins": [
+            {
+              "d_min": 9,
+              "distances": [
+                9,
+                15,
+                21,
+                27,
+                33
+              ],
+              "n_cells": 35,
+              "p_th": 0.4799214145991696,
+              "p_th_ci": [
+                0.4783093157159302,
+                0.4813676465055778
+              ],
+              "nu": 2.2052346573708252,
+              "nu_ci": [
+                2.089917126170132,
+                2.342555415231211
+              ],
+              "chi2_per_dof": 3.2956083628245483,
+              "chi2_p_value": 2.799767709000626e-09,
+              "p_th_in_window": true,
+              "at_parameter_bound": false,
+              "fit_success_fraction": 1.0,
+              "determined": true
+            },
+            {
+              "d_min": 15,
+              "distances": [
+                15,
+                21,
+                27,
+                33
+              ],
+              "n_cells": 28,
+              "p_th": 0.4855166785411037,
+              "p_th_ci": [
+                0.4834840754972486,
+                0.4874973385870187
+              ],
+              "nu": 2.149676972119252,
+              "nu_ci": [
+                1.9801058543310788,
+                2.3317813540791255
+              ],
+              "chi2_per_dof": 1.2993175354412483,
+              "chi2_p_value": 0.15275183094230202,
+              "p_th_in_window": true,
+              "at_parameter_bound": false,
+              "fit_success_fraction": 1.0,
+              "determined": true
+            },
+            {
+              "d_min": 21,
+              "distances": [
+                21,
+                27,
+                33
+              ],
+              "n_cells": 21,
+              "p_th": 0.48597866302673637,
+              "p_th_ci": [
+                0.4820654541549851,
+                0.4891034194062455
+              ],
+              "nu": 2.290626339712356,
+              "nu_ci": [
+                1.9883053231576335,
+                2.6694495427696556
+              ],
+              "chi2_per_dof": 1.567951230552062,
+              "chi2_p_value": 0.06830254381345918,
+              "p_th_in_window": true,
+              "at_parameter_bound": false,
+              "fit_success_fraction": 1.0,
+              "determined": true
+            }
+          ],
+          "trend": {
+            "from_d_min": 9,
+            "to_d_min": 21,
+            "determined": true,
+            "delta": 0.006057248427566775,
+            "ci": [
+              0.002477381274006345,
+              0.009192447760050402
+            ],
+            "paired_fraction": 1.0,
+            "significant": true
+          },
+          "monotone_point_estimates": "increasing",
+          "n_boot": 1000,
+          "seed": 221,
+          "alpha": 0.05,
+          "min_distances": 3,
+          "method": "leading-order fit on d >= d_min for each d_min; all bins refit on the same parametric resample k* ~ Binomial(n, k/n); trend = paired difference last - first"
+        },
+        {
+          "dataset_seed": 22,
+          "bins": [
+            {
+              "d_min": 9,
+              "distances": [
+                9,
+                15,
+                21,
+                27,
+                33
+              ],
+              "n_cells": 35,
+              "p_th": 0.48264053119267153,
+              "p_th_ci": [
+                0.4813071473102258,
+                0.4838979583486401
+              ],
+              "nu": 1.9975418371927873,
+              "nu_ci": [
+                1.8898472958908148,
+                2.1227457425073775
+              ],
+              "chi2_per_dof": 3.8571251871429255,
+              "chi2_p_value": 5.284184440506064e-12,
+              "p_th_in_window": true,
+              "at_parameter_bound": false,
+              "fit_success_fraction": 1.0,
+              "determined": true
+            },
+            {
+              "d_min": 15,
+              "distances": [
+                15,
+                21,
+                27,
+                33
+              ],
+              "n_cells": 28,
+              "p_th": 0.48804111439091546,
+              "p_th_ci": [
+                0.4862981525478309,
+                0.48957282229407184
+              ],
+              "nu": 1.875957355520258,
+              "nu_ci": [
+                1.7467195735495262,
+                2.0312158287818947
+              ],
+              "chi2_per_dof": 1.936508051162457,
+              "chi2_p_value": 0.004523719795688944,
+              "p_th_in_window": true,
+              "at_parameter_bound": false,
+              "fit_success_fraction": 1.0,
+              "determined": true
+            },
+            {
+              "d_min": 21,
+              "distances": [
+                21,
+                27,
+                33
+              ],
+              "n_cells": 21,
+              "p_th": 0.49265817996741756,
+              "p_th_ci": [
+                0.48995445767660495,
+                0.49514858173840454
+              ],
+              "nu": 1.8600926585065733,
+              "nu_ci": [
+                1.6752809932731572,
+                2.1042651301405613
+              ],
+              "chi2_per_dof": 1.0826935727417224,
+              "chi2_p_value": 0.36499335692791035,
+              "p_th_in_window": true,
+              "at_parameter_bound": false,
+              "fit_success_fraction": 1.0,
+              "determined": true
+            }
+          ],
+          "trend": {
+            "from_d_min": 9,
+            "to_d_min": 21,
+            "determined": true,
+            "delta": 0.010017648774746035,
+            "ci": [
+              0.00733897084224341,
+              0.012534338234638686
+            ],
+            "paired_fraction": 1.0,
+            "significant": true
+          },
+          "monotone_point_estimates": "increasing",
+          "n_boot": 1000,
+          "seed": 222,
+          "alpha": 0.05,
+          "min_distances": 3,
+          "method": "leading-order fit on d >= d_min for each d_min; all bins refit on the same parametric resample k* ~ Binomial(n, k/n); trend = paired difference last - first"
+        },
+        {
+          "dataset_seed": 23,
+          "bins": [
+            {
+              "d_min": 9,
+              "distances": [
+                9,
+                15,
+                21,
+                27,
+                33
+              ],
+              "n_cells": 35,
+              "p_th": 0.48104876387422807,
+              "p_th_ci": [
+                0.479567980810417,
+                0.48247849197815923
+              ],
+              "nu": 2.158767693680869,
+              "nu_ci": [
+                2.0426427822418787,
+                2.295738881390286
+              ],
+              "chi2_per_dof": 2.739009794765523,
+              "chi2_p_value": 9.58595755394648e-07,
+              "p_th_in_window": true,
+              "at_parameter_bound": false,
+              "fit_success_fraction": 1.0,
+              "determined": true
+            },
+            {
+              "d_min": 15,
+              "distances": [
+                15,
+                21,
+                27,
+                33
+              ],
+              "n_cells": 28,
+              "p_th": 0.4860084834227367,
+              "p_th_ci": [
+                0.4839037230631154,
+                0.4878270250945627
+              ],
+              "nu": 2.0982323865483394,
+              "nu_ci": [
+                1.9461616751232163,
+                2.278884390688568
+              ],
+              "chi2_per_dof": 1.0296315420821744,
+              "chi2_p_value": 0.4216150910526268,
+              "p_th_in_window": true,
+              "at_parameter_bound": false,
+              "fit_success_fraction": 1.0,
+              "determined": true
+            },
+            {
+              "d_min": 21,
+              "distances": [
+                21,
+                27,
+                33
+              ],
+              "n_cells": 21,
+              "p_th": 0.4866874051419898,
+              "p_th_ci": [
+                0.4831148362930618,
+                0.4895493517083637
+              ],
+              "nu": 2.1326885805959326,
+              "nu_ci": [
+                1.8833896799904863,
+                2.4408869943710503
+              ],
+              "chi2_per_dof": 1.0573894368380343,
+              "chi2_p_value": 0.39090733343313533,
+              "p_th_in_window": true,
+              "at_parameter_bound": false,
+              "fit_success_fraction": 1.0,
+              "determined": true
+            }
+          ],
+          "trend": {
+            "from_d_min": 9,
+            "to_d_min": 21,
+            "determined": true,
+            "delta": 0.005638641267761757,
+            "ci": [
+              0.0024726993667133906,
+              0.008488169088676672
+            ],
+            "paired_fraction": 1.0,
+            "significant": true
+          },
+          "monotone_point_estimates": "increasing",
+          "n_boot": 1000,
+          "seed": 223,
+          "alpha": 0.05,
+          "min_distances": 3,
+          "method": "leading-order fit on d >= d_min for each d_min; all bins refit on the same parametric resample k* ~ Binomial(n, k/n); trend = paired difference last - first"
+        }
+      ]
+    },
+    {
+      "id": "B3",
+      "name": "independent fit code (qec_fss, quadratic, variable projection) reproduces the committed planar_ml collapse p_c (cubic) within one bootstrap SE, for ML and MWPM",
+      "status": "PASS",
+      "cross_check": {
+        "ml": {
+          "qec_fss_quadratic_p_th": 0.10839299849052186,
+          "planar_ml_collapse_pc": 0.10839388838755808,
+          "planar_ml_poly_deg": 3,
+          "abs_diff": 8.898970362131164e-07,
+          "planar_ml_boot_se": 0.0002791573680731708
+        },
+        "mwpm": {
+          "qec_fss_quadratic_p_th": 0.10288867242198259,
+          "planar_ml_collapse_pc": 0.10284029602413414,
+          "planar_ml_poly_deg": 3,
+          "abs_diff": 4.837639784845138e-05,
+          "planar_ml_boot_se": 0.0002913042614681517
+        }
+      }
+    },
+    {
+      "id": "B4",
+      "name": "planar ML and MWPM: every distance bin determined (identifiable, in window, bootstrap refit success >= 0.95), jackknife complete; the trend itself is a finding",
+      "status": "PASS",
+      "planar_ml": {
+        "trend": {
+          "from_d_min": 5,
+          "to_d_min": 9,
+          "determined": true,
+          "delta": 0.0013008961121818569,
+          "ci": [
+            -5.230514718621605e-05,
+            0.0027966228457735323
+          ],
+          "paired_fraction": 1.0,
+          "significant": false
+        },
+        "monotone_point_estimates": "increasing",
+        "leave_one_distance_out_half_range": 0.00034980433078393713,
+        "significant_systematics": []
+      },
+      "planar_mwpm": {
+        "trend": {
+          "from_d_min": 5,
+          "to_d_min": 9,
+          "determined": true,
+          "delta": 0.0008006585757942691,
+          "ci": [
+            -0.0005921889466200612,
+            0.00212553832576801
+          ],
+          "paired_fraction": 1.0,
+          "significant": false
+        },
+        "monotone_point_estimates": "increasing",
+        "leave_one_distance_out_half_range": 0.00042035772960873075,
+        "significant_systematics": []
+      }
+    },
+    {
+      "id": "B5",
+      "name": "planar ML: literature p_c = 0.10919 lies in the 95 % CI of the largest-distance bin (post-hoc consistency check; whether the all-distance CI covers it is reported)",
+      "status": "PASS",
+      "anchor": 0.10919,
+      "in_all_distance_ci": false,
+      "in_largest_bin_ci": true,
+      "by_bin": [
+        {
+          "d_min": 5,
+          "p_th": 0.10839299849052186,
+          "p_th_ci": [
+            0.10792661682722403,
+            0.10890091546011885
+          ]
+        },
+        {
+          "d_min": 7,
+          "p_th": 0.10887998055211144,
+          "p_th_ci": [
+            0.10809280008010896,
+            0.10961891480713508
+          ]
+        },
+        {
+          "d_min": 9,
+          "p_th": 0.10969389460270372,
+          "p_th_ci": [
+            0.10825709451673911,
+            0.11122086702218696
+          ]
+        }
+      ]
+    },
+    {
+      "id": "B6",
+      "name": "increment-3.4 sweep: jackknife half-range <= committed combined half-width and no significant distance-bin trend (the quoted uncertainty already covers the spread)",
+      "status": "PASS",
+      "leave_one_distance_out_half_range": 8.559264119120322e-05,
+      "committed_combined_half_width": 0.00025370754980104095,
+      "trend": {
+        "from_d_min": 5,
+        "to_d_min": 7,
+        "determined": true,
+        "delta": 0.00011652807999886286,
+        "ci": [
+          -0.00012066760385084415,
+          0.00037727673782933947
+        ],
+        "paired_fraction": 1.0,
+        "significant": false
+      }
+    }
+  ],
+  "datasets": {
+    "planar_ml": {
+      "distance_bins": {
+        "bins": [
+          {
+            "d_min": 5,
+            "distances": [
+              5,
+              7,
+              9,
+              11,
+              13
+            ],
+            "n_cells": 35,
+            "p_th": 0.10839299849052186,
+            "p_th_ci": [
+              0.10792661682722403,
+              0.10890091546011885
+            ],
+            "nu": 1.5497895689002246,
+            "nu_ci": [
+              1.4806711758739521,
+              1.6248848580589237
+            ],
+            "chi2_per_dof": 1.2523693763089514,
+            "chi2_p_value": 0.1610754449126935,
+            "p_th_in_window": true,
+            "at_parameter_bound": false,
+            "fit_success_fraction": 1.0,
+            "determined": true
+          },
+          {
+            "d_min": 7,
+            "distances": [
+              7,
+              9,
+              11,
+              13
+            ],
+            "n_cells": 28,
+            "p_th": 0.10887998055211144,
+            "p_th_ci": [
+              0.10809280008010896,
+              0.10961891480713508
+            ],
+            "nu": 1.4984981486403883,
+            "nu_ci": [
+              1.400897052261934,
+              1.617630619525842
+            ],
+            "chi2_per_dof": 1.0890455353858695,
+            "chi2_p_value": 0.3478127592327759,
+            "p_th_in_window": true,
+            "at_parameter_bound": false,
+            "fit_success_fraction": 1.0,
+            "determined": true
+          },
+          {
+            "d_min": 9,
+            "distances": [
+              9,
+              11,
+              13
+            ],
+            "n_cells": 21,
+            "p_th": 0.10969389460270372,
+            "p_th_ci": [
+              0.10825709451673911,
+              0.11122086702218696
+            ],
+            "nu": 1.4908802429417956,
+            "nu_ci": [
+              1.299124832345995,
+              1.731087430168078
+            ],
+            "chi2_per_dof": 1.1285424974209914,
+            "chi2_p_value": 0.3205883633809831,
+            "p_th_in_window": true,
+            "at_parameter_bound": false,
+            "fit_success_fraction": 1.0,
+            "determined": true
+          }
+        ],
+        "trend": {
+          "from_d_min": 5,
+          "to_d_min": 9,
+          "determined": true,
+          "delta": 0.0013008961121818569,
+          "ci": [
+            -5.230514718621605e-05,
+            0.0027966228457735323
+          ],
+          "paired_fraction": 1.0,
+          "significant": false
+        },
+        "monotone_point_estimates": "increasing",
+        "n_boot": 1000,
+        "seed": 301,
+        "alpha": 0.05,
+        "min_distances": 3,
+        "method": "leading-order fit on d >= d_min for each d_min; all bins refit on the same parametric resample k* ~ Binomial(n, k/n); trend = paired difference last - first"
+      },
+      "leave_one_distance_out": {
+        "fits": [
+          {
+            "left_out_d": 5,
+            "p_th": 0.10887998055211144,
+            "nu": 1.4984981486403883,
+            "chi2_p_value": 0.3478127592327759
+          },
+          {
+            "left_out_d": 7,
+            "p_th": 0.10839728840703645,
+            "nu": 1.5596379935637184,
+            "chi2_p_value": 0.11725032853297832
+          },
+          {
+            "left_out_d": 9,
+            "p_th": 0.10848359843687808,
+            "nu": 1.5570163674001014,
+            "chi2_p_value": 0.13762097553767816
+          },
+          {
+            "left_out_d": 11,
+            "p_th": 0.10823979955594308,
+            "nu": 1.5069778794480742,
+            "chi2_p_value": 0.24091416016324912
+          },
+          {
+            "left_out_d": 13,
+            "p_th": 0.10818037189054357,
+            "nu": 1.6077732713838409,
+            "chi2_p_value": 0.2245628205823738
+          }
+        ],
+        "complete": true,
+        "p_th_min": 0.10818037189054357,
+        "p_th_max": 0.10887998055211144,
+        "half_range": 0.00034980433078393713
+      },
+      "one_step_shifts": {
+        "shifts": {
+          "drop_smallest_d": {
+            "delta": 0.0004869820615895776,
+            "ci": [
+              -0.0002494426541313429,
+              0.00128803548251114
+            ],
+            "significant": false
+          },
+          "drop_largest_d": {
+            "delta": -0.0002126265999782967,
+            "ci": [
+              -0.0005866596690495736,
+              0.00017237456162192652
+            ],
+            "significant": false
+          },
+          "inner_window": {
+            "delta": 0.0003580461953514025,
+            "ci": [
+              -7.83343673108162e-05,
+              0.0008038119278314478
+            ],
+            "significant": false
+          }
+        },
+        "undetermined_shifts": [],
+        "no_drift_verdict": true,
+        "stat_half_width": 0.0005244873010845294,
+        "combined_half_width": 0.0007157083605135327
+      },
+      "significant_systematics": []
+    },
+    "planar_mwpm": {
+      "distance_bins": {
+        "bins": [
+          {
+            "d_min": 5,
+            "distances": [
+              5,
+              7,
+              9,
+              11,
+              13
+            ],
+            "n_cells": 35,
+            "p_th": 0.10288867242198259,
+            "p_th_ci": [
+              0.10233754365264447,
+              0.1033496640521119
+            ],
+            "nu": 1.481322390376884,
+            "nu_ci": [
+              1.4128472284315556,
+              1.5556232906408178
+            ],
+            "chi2_per_dof": 1.1401577470642374,
+            "chi2_p_value": 0.27272184268799127,
+            "p_th_in_window": true,
+            "at_parameter_bound": false,
+            "fit_success_fraction": 1.0,
+            "determined": true
+          },
+          {
+            "d_min": 7,
+            "distances": [
+              7,
+              9,
+              11,
+              13
+            ],
+            "n_cells": 28,
+            "p_th": 0.10352154626074642,
+            "p_th_ci": [
+              0.10274858247305942,
+              0.10423870170964278
+            ],
+            "nu": 1.3834196511577783,
+            "nu_ci": [
+              1.2996201607494966,
+              1.4795785012104035
+            ],
+            "chi2_per_dof": 0.8689660629870462,
+            "chi2_p_value": 0.6427429634281879,
+            "p_th_in_window": true,
+            "at_parameter_bound": false,
+            "fit_success_fraction": 1.0,
+            "determined": true
+          },
+          {
+            "d_min": 9,
+            "distances": [
+              9,
+              11,
+              13
+            ],
+            "n_cells": 21,
+            "p_th": 0.10368933099777686,
+            "p_th_ci": [
+              0.10222637015007685,
+              0.1050515138352839
+            ],
+            "nu": 1.345536388883775,
+            "nu_ci": [
+              1.1989184610453083,
+              1.5321938193126148
+            ],
+            "chi2_per_dof": 1.0495684625828123,
+            "chi2_p_value": 0.39910642138241764,
+            "p_th_in_window": true,
+            "at_parameter_bound": false,
+            "fit_success_fraction": 1.0,
+            "determined": true
+          }
+        ],
+        "trend": {
+          "from_d_min": 5,
+          "to_d_min": 9,
+          "determined": true,
+          "delta": 0.0008006585757942691,
+          "ci": [
+            -0.0005921889466200612,
+            0.00212553832576801
+          ],
+          "paired_fraction": 1.0,
+          "significant": false
+        },
+        "monotone_point_estimates": "increasing",
+        "n_boot": 1000,
+        "seed": 302,
+        "alpha": 0.05,
+        "min_distances": 3,
+        "method": "leading-order fit on d >= d_min for each d_min; all bins refit on the same parametric resample k* ~ Binomial(n, k/n); trend = paired difference last - first"
+      },
+      "leave_one_distance_out": {
+        "fits": [
+          {
+            "left_out_d": 5,
+            "p_th": 0.10352154626074642,
+            "nu": 1.3834196511577783,
+            "chi2_p_value": 0.6427429634281879
+          },
+          {
+            "left_out_d": 7,
+            "p_th": 0.10282360833460588,
+            "nu": 1.4980824666258277,
+            "chi2_p_value": 0.31191782844787397
+          },
+          {
+            "left_out_d": 9,
+            "p_th": 0.10292508674062027,
+            "nu": 1.4728321514907075,
+            "chi2_p_value": 0.12206672719858094
+          },
+          {
+            "left_out_d": 11,
+            "p_th": 0.10268083080152896,
+            "nu": 1.469089563211178,
+            "chi2_p_value": 0.373890126880149
+          },
+          {
+            "left_out_d": 13,
+            "p_th": 0.10278338706182055,
+            "nu": 1.5381707743449762,
+            "chi2_p_value": 0.4127603562805049
+          }
+        ],
+        "complete": true,
+        "p_th_min": 0.10268083080152896,
+        "p_th_max": 0.10352154626074642,
+        "half_range": 0.00042035772960873075
+      },
+      "one_step_shifts": {
+        "shifts": {
+          "drop_smallest_d": {
+            "delta": 0.0006328738387638283,
+            "ci": [
+              -0.00011899608247245391,
+              0.0013476440579816417
+            ],
+            "significant": false
+          },
+          "drop_largest_d": {
+            "delta": -0.00010528536016203571,
+            "ci": [
+              -0.0005537947033881406,
+              0.0003200819745272199
+            ],
+            "significant": false
+          },
+          "inner_window": {
+            "delta": 9.961019020078565e-05,
+            "ci": [
+              -0.0005523210712564053,
+              0.0007090357864256223
+            ],
+            "significant": false
+          }
+        },
+        "undetermined_shifts": [],
+        "no_drift_verdict": true,
+        "stat_half_width": 0.0005598699877586988,
+        "combined_half_width": 0.000844975561175937
+      },
+      "significant_systematics": []
+    },
+    "phenomenological_sweep": {
+      "distance_bins": {
+        "bins": [
+          {
+            "d_min": 5,
+            "distances": [
+              5,
+              7,
+              9,
+              11
+            ],
+            "n_cells": 24,
+            "p_th": 0.029122290879940133,
+            "p_th_ci": [
+              0.02891182614089842,
+              0.02933643374916186
+            ],
+            "nu": 1.1856480447244229,
+            "nu_ci": [
+              1.1187099731996066,
+              1.2659777511634276
+            ],
+            "chi2_per_dof": 0.7803993518377411,
+            "chi2_p_value": 0.7334906998796082,
+            "p_th_in_window": true,
+            "at_parameter_bound": false,
+            "fit_success_fraction": 1.0,
+            "determined": true
+          },
+          {
+            "d_min": 7,
+            "distances": [
+              7,
+              9,
+              11
+            ],
+            "n_cells": 18,
+            "p_th": 0.029238818959938996,
+            "p_th_ci": [
+              0.028912076966590105,
+              0.029567392576944185
+            ],
+            "nu": 1.1517322448292315,
+            "nu_ci": [
+              1.0482569373306299,
+              1.2665104883767204
+            ],
+            "chi2_per_dof": 0.5434488970801461,
+            "chi2_p_value": 0.8987794440942674,
+            "p_th_in_window": true,
+            "at_parameter_bound": false,
+            "fit_success_fraction": 1.0,
+            "determined": true
+          }
+        ],
+        "trend": {
+          "from_d_min": 5,
+          "to_d_min": 7,
+          "determined": true,
+          "delta": 0.00011652807999886286,
+          "ci": [
+            -0.00012066760385084415,
+            0.00037727673782933947
+          ],
+          "paired_fraction": 1.0,
+          "significant": false
+        },
+        "monotone_point_estimates": "increasing",
+        "n_boot": 1000,
+        "seed": 303,
+        "alpha": 0.05,
+        "min_distances": 3,
+        "method": "leading-order fit on d >= d_min for each d_min; all bins refit on the same parametric resample k* ~ Binomial(n, k/n); trend = paired difference last - first"
+      },
+      "leave_one_distance_out": {
+        "fits": [
+          {
+            "left_out_d": 5,
+            "p_th": 0.029238818959938996,
+            "nu": 1.1517322448292315,
+            "chi2_p_value": 0.8987794440942674
+          },
+          {
+            "left_out_d": 7,
+            "p_th": 0.029120631911745753,
+            "nu": 1.1929422935391016,
+            "chi2_p_value": 0.5413830630988506
+          },
+          {
+            "left_out_d": 9,
+            "p_th": 0.029082959901091728,
+            "nu": 1.1901738942022877,
+            "chi2_p_value": 0.45437208023467146
+          },
+          {
+            "left_out_d": 11,
+            "p_th": 0.02906763367755659,
+            "nu": 1.207474929074248,
+            "chi2_p_value": 0.643599742246758
+          }
+        ],
+        "complete": true,
+        "p_th_min": 0.02906763367755659,
+        "p_th_max": 0.029238818959938996,
+        "half_range": 8.559264119120322e-05
+      },
+      "one_step_shifts": {
+        "shifts": {
+          "drop_smallest_d": {
+            "delta": 0.00011652807999886286,
+            "ci": [
+              -0.00016277488920586188,
+              0.00042178940451948464
+            ],
+            "significant": false
+          },
+          "drop_largest_d": {
+            "delta": -5.4657202383543574e-05,
+            "ci": [
+              -0.0003613625444529933,
+              0.00023991490441387014
+            ],
+            "significant": false
+          },
+          "inner_window": {
+            "delta": 0.00012758460609110442,
+            "ci": [
+              -7.150817609036884e-05,
+              0.0003225273848841844
+            ],
+            "significant": false
+          }
+        },
+        "undetermined_shifts": [],
+        "no_drift_verdict": true,
+        "stat_half_width": 0.00022158296888412018,
+        "combined_half_width": 0.00025568895911032855
+      },
+      "significant_systematics": []
+    }
+  },
+  "summary": {
+    "planar_ml_all_distance_p_th": 0.10839299849052186,
+    "planar_ml_all_distance_ci": [
+      0.10792661682722403,
+      0.10890091546011885
+    ],
+    "planar_ml_largest_bin_p_th": 0.10969389460270372,
+    "planar_ml_largest_bin_ci": [
+      0.10825709451673911,
+      0.11122086702218696
+    ],
+    "planar_ml_distance_trend": {
+      "from_d_min": 5,
+      "to_d_min": 9,
+      "determined": true,
+      "delta": 0.0013008961121818569,
+      "ci": [
+        -5.230514718621605e-05,
+        0.0027966228457735323
+      ],
+      "paired_fraction": 1.0,
+      "significant": false
+    },
+    "planar_ml_significant_systematics": [],
+    "planar_ml_combined_half_width": 0.0007157083605135327,
+    "anchor_in_all_distance_ci": false,
+    "anchor_in_largest_bin_ci": true,
+    "reading": "the all-distance CI is a statistical interval of the leading-order fit; any entry in significant_systematics means it is not a total-uncertainty interval"
+  },
+  "claim_ceiling": "diagnostic on committed counts; d-dependent leading-order estimates for the distances simulated; no correction-to-scaling fit, no d -> infinity extrapolation",
+  "wallclock_s": 142.5
+}
