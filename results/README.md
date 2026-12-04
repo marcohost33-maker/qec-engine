@@ -98,6 +98,16 @@ AGENTS.md verlangt Evidenz hier (keine Physik-/Status-Claims ohne Gate-Log).
       --json results/rbim-nishimori-fss-mc.json
   ```
 
+  Stand 2026-12-02: mit dem Heat-Bath-Kern neu erzeugt (das vorige Artefakt stammte vom
+  Metropolis-Kern); striktes JSON (nicht existierende Kreuzung = `null`). `git_sha` im Artefakt
+  ist der Merge-Commit `cffebb8`; der Arbeitsbaum enthielt zusätzlich die damaligen
+  Review-Änderungen an `rbim_fss.py` (nur Metadaten/Validierung, kein Sampler-Code).
+  **Erzeugt mit dem float32-Kern:** Commit `2d8e326` (2026-12-04) stellte danach Flip-Tabelle
+  und Zufallszahlen auf float64 um (der float32-Zug flippte seltene s·h=4-Plätze mit 2^-24 statt
+  der wahren Wahrscheinlichkeit, z. B. 5.7-fach bei p=0.01). Die Wirkung im Fenster
+  p=0.095–0.125 auf `p_c` ist nicht gemessen; die Neuerzeugung mit dem float64-Kern ist offen
+  (Folge-Issue), dieses Artefakt bleibt als float32-Stand erhalten.
+
 - `planar-ml-threshold.json` — **Issue #43, Weg 2 (exakt):** ML-Decoder des planaren
   Surface-Codes per Transfer-Matrix (exakte RBIM-Zustandssummen) gepaart gegen PyMatching-MWPM
   auf identischen Samples, d=5..13; Fehlerraten mit Jeffreys-Fehlern, gepaarte Differenz
@@ -107,10 +117,7 @@ AGENTS.md verlangt Evidenz hier (keine Physik-/Status-Claims ohne Gate-Log).
   python -m adaptiverg_qec.planar_ml --json results/planar-ml-threshold.json
   ```
 
-  Stand 2026-12-02: mit dem Heat-Bath-Kern neu erzeugt (das vorige Artefakt stammte vom
-  Metropolis-Kern); striktes JSON (nicht existierende Kreuzung = `null`). `git_sha` im Artefakt
-  ist der Merge-Commit `cffebb8`; der Arbeitsbaum enthielt zusätzlich die Review-Änderungen
-  dieses PRs an `rbim_fss.py` (nur Metadaten/Validierung, kein Sampler-Code).
+  In PR #76 nicht neu erzeugt (Zähler unverändert).
 
 - `qec-fss-distance-bins.json` — **Adjudikation der Threshold-CIs (Gates B1–B6):**
   Distanz-Bins (`d >= d_min`), gepaarter Bootstrap-Trend, Leave-one-distance-out-Jackknife und
