@@ -278,6 +278,11 @@ def test_collapse_identifiable_nan_is_fail_closed() -> None:
         for bad in (np.array([1.0, np.nan, 0.1, 0.0]), np.array([1.0, np.inf, 0.1, 0.0])):
             assert _ident_verdict(*args, bad, norm) is False
         assert _ident_verdict(*args, good, float("nan")) is False
+        # NaN only in the reference ||y/sigma|| (finite Jacobian): the accepting branch must
+        # hang on a TRUE comparison, so "s_min > nan" rejects (orientation, IEEE 754 5.11).
+        y_nan = np.ones(28)
+        y_nan[5] = np.nan
+        assert _ident_verdict(_PS_ID, _LS_ID, y_nan, *args[3:], good, norm) is False
 
 
 def test_bootstrap_collapse_without_signal_is_undetermined() -> None:
