@@ -142,8 +142,11 @@ def _flip_table(beta: float) -> np.ndarray:
     scan could cycle forever between a configuration and its negative (e.g. uniform
     rows of alternating sign on ferromagnetic bonds: every field is 0) -- a reducible
     chain (Codex review, PR #44).
+
+    Kept in float64 (Codex review, PR #76): at p=0.01 the s*h=-4 entry is 1 - 1.04e-8,
+    which float32 rounds to exactly 1 (the reverse transition became forced).
     """
-    return (1.0 / (1.0 + np.exp(2.0 * beta * np.arange(-4, 5)))).astype(np.float32)
+    return 1.0 / (1.0 + np.exp(2.0 * beta * np.arange(-4, 5, dtype=np.float64)))
 
 
 def _heatbath_sweep_batch(
@@ -179,7 +182,11 @@ def _heatbath_sweep_batch(
             + jy_up * np.roll(s, 1, axis=1)
         )
         prob = flip_table[(s * h).astype(np.intp) + 4]
-        flip = mask & (rng.random(s.shape, dtype=np.float32) < prob)
+        # 53-bit uniform in [0, 1) (Codex review, PR #76): P(u < prob) = ceil(prob 2^53) / 2^53,
+        # absolute error < 2^-53 ~ 1.1e-16 per update. The former float32 draw (24 bits) flipped
+        # with probability >= 2^-24 ~ 6.0e-8 whenever u == 0, i.e. 5.7x the exact 1.04e-8 of an
+        # s*h=4 site at p=0.01 and ~5.9e4x at p=0.001.
+        flip = mask & (rng.random(s.shape) < prob)
         s = np.where(flip, -s, s).astype(np.int8)
     return s
 

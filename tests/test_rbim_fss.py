@@ -407,6 +407,63 @@ def test_flip_table_detailed_balance_and_full_support(beta: float) -> None:
     np.testing.assert_allclose(t / t[::-1], np.exp(-2.0 * beta * x), rtol=1e-5)
 
 
+# --- Codex P2 (PR #76): rare heat-bath transitions need float64 table + 53-bit uniforms --
+@pytest.mark.parametrize("p", [0.01, 0.001])
+def test_flip_table_resolves_rare_transitions_in_both_directions(p: float) -> None:
+    beta = nishimori_beta(p)
+    t = F._flip_table(beta)
+    assert t.dtype == np.float64
+    x = np.arange(-4, 5)
+    exact = np.array([1.0 / (1.0 + math.exp(2.0 * beta * v)) for v in x])
+    np.testing.assert_allclose(t, exact, rtol=1e-13)
+    # The s*h=-4 entry is 1 - O(1e-8..1e-12): float32 rounded it to exactly 1.
+    comp = math.exp(-8.0 * beta) / (1.0 + math.exp(-8.0 * beta))
+    assert abs((1.0 - t[0]) - comp) <= 2.0**-52, (1.0 - t[0], comp)
+    np.testing.assert_allclose(t / t[::-1], np.exp(-2.0 * beta * x), rtol=1e-12)
+
+
+def test_generator_grid_assumption() -> None:
+    """Anchor of the quantizing stub below: numpy's float32 uniforms lie on the 2^-24 grid,
+    float64 uniforms on the 2^-53 grid (Generator.random)."""
+    rng = np.random.default_rng(0)
+    u32 = rng.random(10**5, dtype=np.float32).astype(np.float64) * 2.0**24
+    u64 = rng.random(10**5) * 2.0**53
+    assert np.all(u32 == np.floor(u32)) and np.all(u64 == np.floor(u64))
+    assert not np.all(u64 / 2.0**29 == np.floor(u64 / 2.0**29))  # really finer than 2^-24
+
+
+class _QuantizedUniform:
+    """Returns the constant ``v`` rounded DOWN to the resolution of the requested dtype,
+    exactly like numpy's Generator.random quantizes (2^-24 for float32, 2^-53 for float64)."""
+
+    def __init__(self, v: float) -> None:
+        self.v = v
+        self.dtypes: list[np.dtype] = []
+
+    def random(self, size, dtype=np.float64):
+        bits = 24 if np.dtype(dtype) == np.float32 else 53
+        self.dtypes.append(np.dtype(dtype))
+        return np.full(size, math.floor(self.v * 2.0**bits) / 2.0**bits, dtype=dtype)
+
+
+@pytest.mark.parametrize(("u", "flips"), [(3e-8, False), (5e-9, True)])
+def test_heatbath_compares_a_53_bit_uniform(u: float, flips: bool) -> None:
+    """Ferromagnetic L=4, all spins up: every site has s*h = 4, exact flip probability
+    1.041e-8 at p=0.01. A draw of 3e-8 must NOT flip; float32 rounds it to 0 -> flip. A
+    draw of 5e-9 must flip (positive control: the comparison itself works)."""
+    L, beta = 4, nishimori_beta(0.01)
+    j = np.ones((1, L, L), dtype=np.int8)
+    s = np.ones((1, L, L), dtype=np.int8)
+    ii, jj = np.indices((L, L))
+    even = ((ii + jj) % 2 == 0)[None, :, :]
+    rng = _QuantizedUniform(u)
+    out = F._heatbath_sweep_batch(
+        s, j, j, np.roll(j, 1, axis=2), np.roll(j, 1, axis=1), F._flip_table(beta), even, rng
+    )
+    assert all(d == np.float64 for d in rng.dtypes), rng.dtypes
+    assert bool(np.any(out[even] == -1)) is flips, out
+
+
 def test_stripe_configuration_escapes_zero_field_cycle() -> None:
     """All J=+1, rows of alternating uniform sign: every local field is 0. The old
     Metropolis checkerboard flipped every site -> 2-cycle with m^2 = 0 forever."""
