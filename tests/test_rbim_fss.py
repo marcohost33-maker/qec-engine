@@ -261,15 +261,23 @@ def test_collapse_identifiability_tolerance_is_not_blind() -> None:
         assert f.identifiable is expected, (a, f)
 
 
+def _ident_verdict(*args):
+    """The contract is "returns False", not "raises": an exception is a wrong verdict."""
+    try:
+        return F._collapse_identifiable(*args)
+    except Exception as exc:  # noqa: BLE001 - the type is the finding
+        return f"raised {type(exc).__name__}"
+
+
 def test_collapse_identifiable_nan_is_fail_closed() -> None:
     args = (_PS_ID, _LS_ID, np.ones(28), np.full(28, 0.02), 0.11, 1.5)
     norm = 1.0 / (float(np.ptp(_PS_ID)) * 9.0 ** (1 / 1.5))
-    assert F._collapse_identifiable(*args, np.array([1.0, 0.5, 0.1, 0.0]), norm)
+    good = np.array([1.0, 0.5, 0.1, 0.0])
+    assert _ident_verdict(*args, good, norm) is True  # positive control
     with np.errstate(all="raise"):  # strict caller FP policy: fail-closed, no exception
         for bad in (np.array([1.0, np.nan, 0.1, 0.0]), np.array([1.0, np.inf, 0.1, 0.0])):
-            assert F._collapse_identifiable(*args, bad, norm) is False
-        good = np.array([1.0, 0.5, 0.1, 0.0])
-        assert F._collapse_identifiable(*args, good, float("nan")) is False
+            assert _ident_verdict(*args, bad, norm) is False
+        assert _ident_verdict(*args, good, float("nan")) is False
 
 
 def test_bootstrap_collapse_without_signal_is_undetermined() -> None:
