@@ -33,6 +33,17 @@ AGENTS.md verlangt Evidenz hier (keine Physik-/Status-Claims ohne Gate-Log).
   python -m adaptiverg_qec.qec_diagnostics   # schreibt results/qec-diagnostics-rep-code.json
   ```
 
+- `qec-sweep-fss.json` — **Inkrement 3.4:** vorregistrierter p×d-Sweep (phenomenological
+  bit-flip, Rotated-Surface-Memory, rounds=d, d∈{5,7,9,11}, 50k Shots/Zelle) mit
+  Wilson/Jeffreys/CP-Intervallen und Bootstrap-FSS; Gates F1–F5 (Statistik gegen geschlossene
+  Orakel, inkl. Systematik-Werkzeug beidseitig F6/F7) und S1–S6 (Konvention + X/Z-Symmetrie,
+  Klammerung, Fit, Literaturanker, Vorregistrierung, Post-hoc-Robustheit).
+  Reproduzierbar via (braucht `[surface]`):
+
+  ```bash
+  python -m adaptiverg_qec.qec_sweep --json results/qec-sweep-fss.json
+  ```
+
 - `phase2-swendsen.json` — Phase-2-Validierungstabelle: Swendsen-MCRG-Schätzer
   T̂(K) vs. analytisches Orakel tanh(2K) über 4 K-Werte, 8 Seeds, mit
   Multi-Seed-Fehlerbalken (std/SEM) und n_sigma. Reproduzierbar via:
@@ -74,6 +85,52 @@ AGENTS.md verlangt Evidenz hier (keine Physik-/Status-Claims ohne Gate-Log).
   ```bash
   python -m adaptiverg_qec.qec_evidence --json results/qec-multiround-evidence.json
   ```
+
+- `rbim-nishimori-fss-mc.json` — **Issue #43, Weg 1 (Monte Carlo):** Multi-L-FSS des 2D-±J-RBIM
+  auf der Nishimori-Linie (L=6/8/10/12, 7 p-Werte, 1000 Realisierungen je Zelle). Je Zelle
+  `U4`, `xi/L`, exakte Nishimori-Orakel (Energie, `[m^2]=[q^2]`) mit z-Scores, τ_int;
+  Bracket hot/aligned + Verdopplungstest bei L=12; paarweise Crossings + Collapse `(p_c, nu)`
+  mit Bootstrap-CIs; Umgebung/Seeds/Claim-Tier. Reproduzierbar via:
+
+  ```bash
+  python -m adaptiverg_qec.rbim_fss --Ls 6 8 10 12 --n-disorder 1000 --n-records 1000 --n-skip 2 \
+      --burn-in 6:2000 8:4000 10:8000 12:16000 --bracket-ps 0.095 0.110 \
+      --json results/rbim-nishimori-fss-mc.json
+  ```
+
+  Stand 2026-12-02: mit dem Heat-Bath-Kern neu erzeugt (das vorige Artefakt stammte vom
+  Metropolis-Kern); striktes JSON (nicht existierende Kreuzung = `null`). `git_sha` im Artefakt
+  ist der Merge-Commit `cffebb8`; der Arbeitsbaum enthielt zusätzlich die damaligen
+  Review-Änderungen an `rbim_fss.py` (nur Metadaten/Validierung, kein Sampler-Code).
+  **Erzeugt mit dem float32-Kern:** Commit `2d8e326` (2026-12-04) stellte danach Flip-Tabelle
+  und Zufallszahlen auf float64 um (der float32-Zug flippte seltene s·h=4-Plätze mit 2^-24 statt
+  der wahren Wahrscheinlichkeit, z. B. 5.7-fach bei p=0.01). Die Wirkung im Fenster
+  p=0.095–0.125 auf `p_c` ist nicht gemessen; die Neuerzeugung mit dem float64-Kern ist offen
+  (Folge-Issue), dieses Artefakt bleibt als float32-Stand erhalten.
+
+- `planar-ml-threshold.json` — **Issue #43, Weg 2 (exakt):** ML-Decoder des planaren
+  Surface-Codes per Transfer-Matrix (exakte RBIM-Zustandssummen) gepaart gegen PyMatching-MWPM
+  auf identischen Samples, d=5..13; Fehlerraten mit Jeffreys-Fehlern, gepaarte Differenz
+  MWPM−ML, Crossings + Collapse für beide Decoder. Reproduzierbar via (braucht `[surface]`):
+
+  ```bash
+  python -m adaptiverg_qec.planar_ml --json results/planar-ml-threshold.json
+  ```
+
+  In PR #76 nicht neu erzeugt (Zähler unverändert).
+
+- `qec-fss-distance-bins.json` — **Adjudikation der Threshold-CIs (Gates B1–B6):**
+  Distanz-Bins (`d >= d_min`), gepaarter Bootstrap-Trend, Leave-one-distance-out-Jackknife und
+  Bonferroni-korrigierte Ein-Schritt-Shifts auf den COMMITTETEN Zählern von
+  `planar-ml-threshold.json` (ML + MWPM) und `qec-sweep-fss.json`; SHA-256 der Eingaben im
+  Artefakt. Keine neuen Shots, reines numpy/scipy. Reproduzierbar via:
+
+  ```bash
+  python -m adaptiverg_qec.qec_fss_bins --json results/qec-fss-distance-bins.json
+  ```
+
+- `inkr4-rbim-nishimori*.json` — **historisch** (Einzel-L-`|m|`-Scan vor der RNG-Härtung);
+  kein aktueller `p_c`-Nachweis, s. Issue #43 und die beiden Artefakte oben.
 
 Die SHA-256 dieser Logs ist lauf-spezifisch (Zeitstempel/Elapsed) und wird daher nicht
 in SOURCES.md gepinnt — die Reproduktion erfolgt durch erneuten Lauf. CI lädt zusätzlich
