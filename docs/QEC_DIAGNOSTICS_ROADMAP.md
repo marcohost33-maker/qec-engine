@@ -213,7 +213,7 @@ Sweep-Engine `qec_sweep.py` (Stim DEM -> PyMatching).
 | F7 | bekannte Drift (Kurven um 0.3/d verschoben) | drop-smallest-d 3/3 Datensaetze signifikant; drop-largest-d 2/3 (geringere Power, nur berichtet) |
 | S1 | Konvention + X/Z-Symmetrie + beide Fallen | bit-flip(q) vs depol(3q/2, q) z=−1.18; depol(q) z=27.6; X- vs Z-Memory z=−0.74; X-Flip auf X-Memory z=61.3 |
 | S2 | Gitter klammert die Schwelle (p=0.024 faellt, p=0.034 steigt mit d) | ja |
-| S3 | Fit adaequat, p_th + CI im Fenster, >= 99 % Refits | **p_th = 0.02912, 95 %-CI [0.02891, 0.02935]**, nu = 1.19 [1.12, 1.26], chi^2/dof = 0.78 (p=0.73) |
+| S3 | Fit adaequat, p_th + CI im Fenster, >= 99 % Refits | **p_th = 0.02912, 95 %-Bootstrap-Perzentilintervall [0.02891, 0.02935]** (nur Schussrauschen; Distanz-/Fenster-Systematik separat, s. S6), nu = 1.19 [1.12, 1.26], chi^2/dof = 0.78 (p=0.73) |
 | S4 | externer Anker |p_th − 0.029| <= 0.002 (vorab), CI < 0.033 (optimal) | abs_err = 1.2e-4 |
 | S5 | Fingerprint == im Quelltext festgehaltene Konstante `REGISTERED_PLAN_FINGERPRINT`; Replay bitgleich; base_seed+1 anders; Gitter-/Zellen-/Zaehler-/CI-Manipulation abgewiesen; konsistent neu abgeleitetes gekuerztes Gitter NUR durch den externen Fingerprint; zwei Zellen per Replay bestaetigt | ja |
 | S6 | Post-hoc-Robustheit: alle Varianten konvergieren im Fenster und im S4-Band; kein Shift signifikant (gepaart, Bonferroni alpha/3) | Varianten 0.02907–0.02925, kein Shift signifikant |

@@ -130,10 +130,10 @@ def test_threshold_analysis_finds_planted_crossing() -> None:
         for p in ps:
             x = (p - pc) * d ** (1 / nu)
             rate = 0.25 + 0.2 * math.tanh(8 * x)
-            shots = 10**7  # (almost) noiseless synthetic rates
+            shots = 10**7  # (almost) noiseless synthetic rates, whole failures
             cells.append(
                 M.DecoderCell(
-                    d=d, p=p, shots=shots, ml_fail=rate * shots, ml_ties=0,
+                    d=d, p=p, shots=shots, ml_fail=round(rate * shots), ml_ties=0,
                     mwpm_fail=float("nan"), both_fail=float("nan"), wall_seconds=0.0,
                 )
             )  # fmt: skip
@@ -172,13 +172,140 @@ def test_all_zero_sweep_collapse_is_undetermined() -> None:
         assert math.isnan(c[k]), (k, c[k])
 
 
-def test_unidentifiable_bootstrap_replicates_do_not_count() -> None:
-    """One cell with a single failure: the point fit is locally identified, but about a
-    third of the binomial replicates resample that cell to 0 -> all-zero replicate, which
-    must count as a failed refit, not as a confirmation of the warm start."""
-    c = M.threshold_analysis(_low_p_cells(nonzero=1.0), which="ml", n_boot=200, seed=3)["collapse"]
+_LOW_P = (0.010, 0.015, 0.020, 0.025, 0.030)
+
+
+@pytest.mark.parametrize("which", ["ml", "mwpm"])
+@pytest.mark.parametrize("d0", [5, 7, 9])
+@pytest.mark.parametrize("p0", _LOW_P)
+def test_single_event_never_locates_a_threshold(d0: int, p0: float, which: str) -> None:
+    """Issue #77: one failure in one cell. Before the fix all 15 positions were "estimated",
+    most with nu = 5 or p_c on the bound and CIs that exclude the point estimate. The bound
+    gate alone still accepts (9, 0.010) and (9, 0.030); those need the support gate."""
+    cells = [_cell(d, p, 1000, float((d, p) == (d0, p0))) for d in (5, 7, 9) for p in _LOW_P]
+    c = M.threshold_analysis(cells, which=which, n_boot=10, seed=1)["collapse"]
+    assert c["status"] == "undetermined"
+    assert c["undetermined_reason"] in ("at_parameter_bound", "insufficient_support")
+    assert c["n_boot_ok"] == 0
+    assert all(math.isnan(c[k]) for k in ("pc", "nu", "pc_ci_lo", "pc_ci_hi", "pc_ci_worst_lo"))
+
+
+def test_all_but_one_failing_is_the_mirror_case() -> None:
+    cells = [_cell(d, p, 1000, 1000.0 - ((d, p) == (9, 0.03))) for d in (5, 7, 9) for p in _LOW_P]
+    c = M.threshold_analysis(cells, which="ml", n_boot=10, seed=1)["collapse"]
+    assert c["status"] == "undetermined"
+
+
+def test_unsupported_bootstrap_replicates_do_not_count(monkeypatch) -> None:
+    """Refusal accounting in isolation: the point data have two cells with one failure each;
+    replicates that lose one of them are refused although the (mocked) fit would accept."""
+    from adaptiverg_qec import rbim_fss as F
+
+    good = F.CollapseFit(0.02, 1.5, 1.0, (0.0,) * 4, 15, True, identifiable=True)
+    monkeypatch.setattr(F, "fit_collapse", lambda *a, **k: good)
+    hits = {(5, 0.030), (7, 0.030)}
+    cells = [_cell(d, p, 1000, float((d, p) in hits)) for d in (5, 7, 9) for p in _LOW_P]
+    c = M.threshold_analysis(cells, which="ml", n_boot=400, seed=3)["collapse"]
     assert c["status"] == "estimated"
-    assert 0 < c["n_boot_ok"] < c["n_boot"] == 200
+    refused = c["boot_refused"]["insufficient_support"]
+    assert refused + c["n_boot_ok"] == c["n_boot"] == 400
+    q = 1.0 - (1.0 - 0.999**1000) ** 2  # exact P(at least one of the two cells draws 0)
+    assert abs(refused / 400 - q) < 4 * math.sqrt(q * (1 - q) / 400)
+    assert math.isnan(c["pc_ci_worst_lo"])  # 60 % refusals: no unconditional interval
+
+
+# --- Issue #78: grid, n_boot and tie contracts ------------------------------------------------
+
+
+def _cell(d, p, shots, ml, ties=0, mwpm=None, both=float("nan")):
+    return M.DecoderCell(
+        d=d, p=p, shots=shots, ml_fail=ml, ml_ties=ties,
+        mwpm_fail=ml if mwpm is None else mwpm, both_fail=both, wall_seconds=0.0,
+    )  # fmt: skip
+
+
+def test_duplicate_or_missing_cells_are_rejected() -> None:
+    cells = _low_p_cells()
+    for bad in ([*cells, cells[0]], cells[:-1]):
+        with pytest.raises(ValueError, match="complete"):
+            M.threshold_analysis(bad, which="ml", n_boot=10, seed=1)
+
+
+@pytest.mark.parametrize("n_boot", [0, 9, True, 40.0, "40"])
+def test_n_boot_is_validated(n_boot) -> None:
+    with pytest.raises(ValueError, match="n_boot"):
+        M.threshold_analysis(_low_p_cells(), which="ml", n_boot=n_boot, seed=1)
+
+
+@pytest.mark.parametrize(
+    ("shots", "ml", "ties"),
+    [
+        (10, 1.5, 0),  # half a failure without a tie
+        (10, 2.0, 1),  # one tie needs a half-integral sum
+        (10, 0.5, 3),  # ties alone weigh 1.5
+        (10, 11.0, 0),
+        (10, -1.0, 0),
+        (10, float("nan"), 0),
+        (10, 0.25, 0),
+        (10, 1.0, True),
+        (10.0, 1.0, 0),
+    ],
+)
+def test_impossible_counts_are_rejected(shots, ml, ties) -> None:
+    with pytest.raises(ValueError):
+        M._outcome_counts(_cell(5, 0.1, shots, ml, ties), "ml")
+
+
+def test_outcome_counts_and_resampling_with_ties() -> None:
+    assert M._outcome_counts(_cell(5, 0.1, 100, 12.5, 5), "ml") == (85, 5, 10)
+    rng, n = np.random.default_rng(0), 100
+    r = np.array([M._resample_rate(rng, (40, 50, 10)) for _ in range(40_000)])
+    mean, var = 0.35, (0.10 + 0.25 * 0.50 - 0.35**2) / n  # exact multinomial moments
+    assert abs(r.mean() - mean) < 5 * math.sqrt(var / r.size)
+    assert r.var() == pytest.approx(var, rel=0.03)
+    assert var < 0.5 * mean * (1 - mean) / n  # the former binomial variance is > 2x too large
+
+
+def test_tie_free_resampling_keeps_the_binomial_stream() -> None:
+    a, b = np.random.default_rng(7), np.random.default_rng(7)
+    for k, n in ((0, 50), (3, 50), (50, 50), (23072, 200_000)):
+        assert M._resample_rate(a, (n - k, 0, k)) == b.binomial(n, k / n) / n
+
+
+def test_paired_se_equals_the_per_sample_standard_error() -> None:
+    """Oracle: np.std(ddof=1) of the per-sample differences, including ties."""
+    rng = np.random.default_rng(11)
+    for n in (2, 3, 17, 400):
+        ml, mw = rng.choice([0.0, 0.5, 1.0], n), rng.choice([0.0, 1.0], n)
+        x = mw - ml
+        diff, se, _ = M._paired_difference(
+            ml.sum(), mw.sum(), (ml * mw).sum(), n, int((ml == 0.5).sum())
+        )
+        assert diff == pytest.approx(x.mean(), abs=1e-15)
+        assert se == pytest.approx(x.std(ddof=1) / math.sqrt(n), rel=1e-12, abs=1e-15)
+
+
+def test_committed_planar_collapse_replays_bit_identically() -> None:
+    """Positive control of Issue #77: the gates refuse none of the 400 replicates and leave
+    every published collapse number unchanged."""
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "results" / "planar-ml-threshold.json"
+    rep = json.loads(path.read_text(encoding="utf-8"))
+    cells = [
+        _cell(c["d"], c["p"], c["shots"], c["ml_fail"], c["ml_ties"], c["mwpm_fail"])
+        for c in rep["cells"]
+    ]
+    for i, which in ((1, "ml"), (2, "mwpm")):
+        new = M.threshold_analysis(
+            cells, which=which, n_boot=400, seed=rep["parameters"]["base_seed"] + i
+        )["collapse"]
+        assert new["n_boot_ok"] == 400 and new["boot_refused"] == {}
+        for key, old in rep[which]["collapse"].items():
+            # exact on the reference platform; other BLAS builds may differ by rounding
+            assert new[key] == (pytest.approx(old, rel=1e-6) if isinstance(old, float) else old)
+        assert (new["pc_ci_worst_lo"], new["pc_ci_worst_hi"]) == (new["pc_ci_lo"], new["pc_ci_hi"])
 
 
 @pytest.mark.parametrize(

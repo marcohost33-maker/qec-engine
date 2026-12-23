@@ -33,7 +33,9 @@ of disorder samples and both cosets; the vector is renormalised after every
 row (log scale accumulated). Cost ``O(d^2 2^(d-1))`` per partition function,
 so this exact decoder is practical for ``d <= 13`` -- the regime where
 Bravyi, Suchara & Vargo (PRA 90, 032326 (2014)) switch to an approximate MPS
-contraction for larger codes.
+contraction for larger codes. For pure bit-flip noise :mod:`planar_fermion` gives the
+same number exactly in polynomial time (``engine="fermion"``); this contraction remains the
+independent reference for it.
 
 Paired baseline: PyMatching MWPM on the SAME parity-check matrix and the SAME
 error samples (optional ``[surface]`` extra), so ML <= MWPM becomes a paired,
@@ -62,9 +64,10 @@ from .rbim_fss import (
     LITERATURE_PC,
     _environment,
     _json_safe,
-    _percentiles,
+    _require_n_boot,
     crossing_point,
-    fit_collapse,
+    summarize_collapse,
+    summarize_crossing,
 )
 from .rbim_scan import _float64_words
 
@@ -223,12 +226,14 @@ def mwpm_decode_fails(code: PlanarCode, errors: np.ndarray) -> np.ndarray:
         raise ImportError('mwpm_decode_fails needs pip install ".[surface]"') from exc
     E = np.asarray(errors, dtype=np.uint8)
     matching = pymatching.Matching(code.checks)
-    synd = (E.astype(np.int64) @ code.checks.T.astype(np.int64)) % 2
+    # float32 BLAS products: the sums are integers <= n << 2^24, hence exact.
+    H_t = code.checks.T.astype(np.float32)
+    synd = (E.astype(np.float32) @ H_t) % 2
     corr = matching.decode_batch(synd.astype(np.uint8))
-    resid = (E ^ corr.astype(np.uint8)).astype(np.int64)
-    if np.any((resid @ code.checks.T.astype(np.int64)) % 2):
+    resid = (E ^ corr.astype(np.uint8)).astype(np.float32)
+    if np.any((resid @ H_t) % 2):
         raise RuntimeError("MWPM correction does not reproduce the syndrome")
-    return ((resid @ code.zbar.astype(np.int64)) % 2).astype(np.float64)
+    return ((resid @ code.zbar.astype(np.float32)) % 2).astype(np.float64)
 
 
 def exact_coset_log_probs(code: PlanarCode, error: np.ndarray, p: float) -> tuple[float, float]:
@@ -270,11 +275,14 @@ class DecoderCell:
     ml_fail: float
     """Number of ML failures (ties count 1/2)."""
     ml_ties: int
+    """Samples on which both cosets are equally likely (failure weight 1/2 each)."""
     mwpm_fail: float
     """Number of MWPM failures (nan if MWPM was not run)."""
     both_fail: float
-    """Samples on which both decoders fail (paired); nan without MWPM."""
+    """Sum of ``ml * mwpm`` over the samples (a tie on an MWPM failure counts 1/2)."""
     wall_seconds: float
+    ml_tie_mwpm_fail: int = 0
+    """ML ties on which MWPM fails; with the marginals this fixes the full 3 x 2 table."""
 
 
 def simulate_decoders(
@@ -285,8 +293,19 @@ def simulate_decoders(
     base_seed: int,
     chunk: int = 1000,
     with_mwpm: bool = True,
+    engine: str = "transfer",
 ) -> DecoderCell:
-    """Sample iid bit-flip errors and decode each sample with ML (and MWPM)."""
+    """Sample iid bit-flip errors and decode each sample with ML (and MWPM).
+
+    ``engine``: ``"transfer"`` (state vector, ``2^(d-1)``) or ``"fermion"``
+    (:mod:`planar_fermion`, polynomial). Both are exact and see the same samples.
+    """
+    if engine == "transfer":
+        decode = ml_decode_fails
+    elif engine == "fermion":
+        from .planar_fermion import ml_decode_fails_fermion as decode
+    else:
+        raise ValueError(f"engine must be 'transfer' or 'fermion', got {engine!r}")
     if not isinstance(shots, (int, np.integer)) or shots < 1:
         raise ValueError(f"shots must be an integer >= 1, got {shots!r}")
     if not (0.0 < p < 0.5):
@@ -296,17 +315,18 @@ def simulate_decoders(
     code = planar_code(d)
     t0 = time.perf_counter()
     ml = mw = both = 0.0
-    ties = 0
+    ties = tie_mw = 0
     for k, lo in enumerate(range(0, shots, chunk)):
         m = min(chunk, shots - lo)
         E = (_cell_rng(base_seed, d, p, k).random((m, code.n)) < p).astype(np.uint8)
-        f_ml = ml_decode_fails(code, E, p)
+        f_ml = decode(code, E, p)
         ml += float(f_ml.sum())
         ties += int(np.sum(f_ml == 0.5))
         if with_mwpm:
             f_mw = mwpm_decode_fails(code, E)
             mw += float(f_mw.sum())
             both += float(np.sum(np.minimum(f_ml, f_mw)))
+            tie_mw += int(np.sum((f_ml == 0.5) & (f_mw == 1.0)))
     return DecoderCell(
         d=int(d),
         p=float(p),
@@ -316,6 +336,7 @@ def simulate_decoders(
         mwpm_fail=mw if with_mwpm else float("nan"),
         both_fail=both if with_mwpm else float("nan"),
         wall_seconds=time.perf_counter() - t0,
+        ml_tie_mwpm_fail=tie_mw,
     )
 
 
@@ -324,24 +345,57 @@ def _jeffreys_se(k: float, n: int) -> float:
     return math.sqrt(pt * (1.0 - pt) / n)
 
 
+def _outcome_counts(c: DecoderCell, which: str) -> tuple[int, int, int]:
+    """Integer counts ``(n_0, n_half, n_1)`` of the per-sample failure weight 0, 1/2, 1.
+
+    Fail-closed on counts that no sample can produce (non-integral, negative, more ties than
+    the failure weight allows): the bootstrap needs the outcome table, not just the mean.
+    """
+    ties = c.ml_ties if which == "ml" else 0
+    k = c.ml_fail if which == "ml" else c.mwpm_fail
+    for name, v in (("shots", c.shots), ("ties", ties)):
+        if isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, np.integer)):
+            raise ValueError(f"{name} must be an integer, got {v!r} (d={c.d}, p={c.p})")
+    twice = 2.0 * float(k)
+    if not math.isfinite(twice) or twice != math.floor(twice) or (int(twice) - ties) % 2:
+        raise ValueError(f"{which}_fail={k!r} is no sum of {ties} ties and whole failures")
+    n1 = (int(twice) - int(ties)) // 2
+    n0 = int(c.shots) - int(ties) - n1
+    if c.shots < 1 or ties < 0 or n1 < 0 or n0 < 0:
+        raise ValueError(f"impossible counts d={c.d}, p={c.p}: {n0=}, {ties=}, {n1=}")
+    return n0, int(ties), n1
+
+
 def _paired_difference(
-    ml_fail: float, mwpm_fail: float, both_fail: float, n: int
+    ml_fail: float, mwpm_fail: float, both_fail: float, n: int, ml_ties: int = 0
 ) -> tuple[float, float, float]:
     """Paired MWPM - ML difference per sample, its standard error and z = diff/se.
 
-    Per-sample values lie in {-1, -1/2, 0, 1/2, 1}; the variance is bounded by the
-    discordant fraction, which is used as the bound. ``z`` distinguishes three cases
-    instead of mapping every ``se <= 0`` to ``+inf`` (Codex review, PR #44):
+    With ``x`` = MWPM - ML per sample (in {-1, -1/2, 0, 1/2, 1}) the sums of ``2x`` and
+    ``(2x)^2`` are exact integers of the aggregated counts,
+
+        S = 2 (MWPM - ML),    Q = 4 (ML + MWPM - 2 both) - ties,
+
+    because a tie has ``ml^2 = 1/4 = ml - 1/4``. The unbiased variance of the mean is
+    ``(n Q - S^2) / (4 n^2 (n - 1))``. (Up to 2026-12 the discordant fraction without the tie
+    term and ``n`` instead of ``n - 1`` were used: an upper bound with ties, a relative
+    difference of ``1/(2n)`` in the SE without.)
+
+    ``z`` distinguishes three cases instead of mapping every ``se <= 0`` to ``+inf``
+    (Codex review, PR #44):
 
     * ``se`` undefined (one shot, NaN/inf input): ``z = nan`` -- no claim;
     * no observed difference (``diff == 0``, e.g. no discordant shot): ``z = 0`` --
       the exact sign/McNemar test has p = 1 here, there is no evidence either way;
     * ``se == 0`` with ``diff != 0`` (every shot discordant in one direction): the
-      sign of ``diff`` times ``inf``.
+      sign of ``diff`` times ``inf``. This is a marker for a degenerate variance estimate,
+      not a significance level.
     """
-    discord = (ml_fail - both_fail) + (mwpm_fail - both_fail)
     diff = (mwpm_fail - ml_fail) / n
-    se = math.sqrt(max(discord / n - diff**2, 0.0) / n) if n > 1 else float("nan")
+    s1 = 2.0 * (mwpm_fail - ml_fail)
+    s2 = 4.0 * (ml_fail + mwpm_fail - 2.0 * both_fail) - ml_ties
+    var4 = max(n * s2 - s1 * s1, 0.0) / (n - 1) if n > 1 else float("nan")
+    se = math.sqrt(var4) / (2.0 * n)
     if not (math.isfinite(se) and math.isfinite(diff)):
         z = float("nan")
     elif se > 0.0:
@@ -365,17 +419,54 @@ def _crossings_from_rates(
     return out
 
 
+# Data support of a failure-rate collapse (Issue #77). With all failures in ONE cell the
+# polynomial can always bend through that cell: rank and bound gates still accept some
+# positions (measured: 2 of the 15 positions of a 3 x 5 grid), although one event cannot
+# locate a threshold. Each outcome (failure, no failure) must therefore be seen in at least
+# this many cells. A conservative publication rule, not an identifiability theorem.
+_MIN_SUPPORT_CELLS = 2
+
+
+def _rates_supported(rates: np.ndarray) -> bool:
+    return bool(
+        np.count_nonzero(rates > 0.0) >= _MIN_SUPPORT_CELLS
+        and np.count_nonzero(rates < 1.0) >= _MIN_SUPPORT_CELLS
+    )
+
+
+def _resample_rate(rng: np.random.Generator, counts: tuple[int, int, int]) -> float:
+    """One parametric-bootstrap failure rate of a cell.
+
+    Tie-free cells draw ``Binomial(n, n_1/n)`` (unchanged stream: committed tie-free
+    artefacts replay bit-identically). With ties the per-sample weight is 0, 1/2 or 1 and the
+    outcome table is resampled as a multinomial; a binomial with the same mean would
+    overstate the variance.
+    """
+    n0, nh, n1 = counts
+    n = n0 + nh + n1
+    if nh == 0:
+        return rng.binomial(n, n1 / n) / n
+    _, bh, b1 = rng.multinomial(n, [n0 / n, nh / n, n1 / n])
+    return (b1 + 0.5 * bh) / n
+
+
 def threshold_analysis(
     cells: Sequence[DecoderCell], *, which: str, n_boot: int, seed: int, deg: int = 3
 ) -> dict:
-    """Pairwise crossings + collapse (p_c, nu) with a parametric bootstrap over shots."""
+    """Pairwise crossings + collapse (p_c, nu) with a parametric bootstrap over shots.
+
+    The intervals cover shot noise only: not the choice of distances, window, polynomial
+    degree or the missing correction-to-scaling terms.
+    """
     if which not in ("ml", "mwpm"):
         raise ValueError(f"which must be 'ml' or 'mwpm', got {which!r}")
+    n_boot = _require_n_boot(n_boot)
     ds = sorted({c.d for c in cells})
     ps = sorted({c.p for c in cells})
     by = {(c.d, c.p): c for c in cells}
-    if len(by) != len(ds) * len(ps):
-        raise ValueError("cells must form a complete (d x p) grid")
+    if len(by) != len(cells) or len(by) != len(ds) * len(ps):
+        raise ValueError("cells must form a complete (d x p) grid without duplicates")
+    counts = {key: _outcome_counts(c, which) for key, c in by.items()}
     k_of = {key: (c.ml_fail if which == "ml" else c.mwpm_fail) for key, c in by.items()}
     rate = {key: k_of[key] / by[key].shots for key in by}
     central = _crossings_from_rates(ds, ps, rate)
@@ -383,65 +474,25 @@ def threshold_analysis(
     boots: dict[str, list[float]] = {k: [] for k in central}
     boot_rates = []
     for _ in range(n_boot):
-        # Ties (weight 1/2) are rare; resampling the rounded-down count keeps the
-        # binomial bootstrap exact for the tie-free part and conservative otherwise.
-        br = {
-            key: rng.binomial(by[key].shots, min(max(rate[key], 0.0), 1.0)) / by[key].shots
-            for key in by
-        }
+        br = {key: _resample_rate(rng, counts[key]) for key in by}
         boot_rates.append(br)
         for k, v in _crossings_from_rates(ds, ps, br).items():
             boots[k].append(v)
-    crossings = {}
-    for k, v in central.items():
-        b = np.asarray(boots[k])
-        ok = b[np.isfinite(b)]
-        crossings[k] = {
-            "p_cross": v,
-            "ci_lo": float(np.percentile(ok, 2.5)) if ok.size > 1 else float("nan"),
-            "ci_hi": float(np.percentile(ok, 97.5)) if ok.size > 1 else float("nan"),
-            "boot_se": float(np.std(ok, ddof=1)) if ok.size > 1 else float("nan"),
-            "boot_fail_frac": float(np.mean(~np.isfinite(b))),
-        }
     keys = [(d, p) for d in ds for p in ps]
-    P = np.array([p for _, p in keys])
-    D = np.array([d for d, _ in keys], dtype=np.float64)
-    Y = np.array([rate[k] for k in keys])
-    S = np.array([_jeffreys_se(k_of[k], by[k].shots) for k in keys])
-    fit = fit_collapse(P, D, Y, S, pc0=float(np.mean(ps)), nu0=1.5, deg=deg)
-    # Codex review PR #76: a converged fit on data without threshold information (e.g. zero
-    # failures in every cell) returned its initialization with zero-width CIs. Only a
-    # converged AND identifiable fit is an estimate; an undetermined point fit gets no
-    # bootstrap (every replicate counts as failed) and nan everywhere.
-    determined = fit.success and fit.identifiable
-    pcs, nus = [], []
-    for br in boot_rates if determined else ():
-        f = fit_collapse(P, D, np.array([br[k] for k in keys]), S, pc0=fit.pc, nu0=fit.nu, deg=deg)
-        if f.success and f.identifiable:
-            pcs.append(f.pc)
-            nus.append(f.nu)
-    pc_lo, pc_hi, pc_se = _percentiles(np.asarray(pcs))
-    nu_lo, nu_hi, nu_se = _percentiles(np.asarray(nus))
+    collapse = summarize_collapse(
+        np.array([p for _, p in keys]),
+        np.array([d for d, _ in keys], dtype=np.float64),
+        np.array([rate[k] for k in keys]),
+        np.array([_jeffreys_se(k_of[k], by[k].shots) for k in keys]),
+        np.array([[br[k] for k in keys] for br in boot_rates]),
+        pc0=float(np.mean(ps)),
+        nu0=1.5,
+        deg=deg,
+        supported=_rates_supported,
+    )
     return {
-        "crossings": crossings,
-        "collapse": {
-            "status": "estimated" if determined else "undetermined",
-            "identifiable": fit.identifiable,
-            "pc": fit.pc if determined else float("nan"),
-            "pc_ci_lo": pc_lo,
-            "pc_ci_hi": pc_hi,
-            "pc_boot_se": pc_se,
-            "nu": fit.nu if determined else float("nan"),
-            "nu_ci_lo": nu_lo,
-            "nu_ci_hi": nu_hi,
-            "nu_boot_se": nu_se,
-            "chi2_dof": fit.chi2_dof,
-            "n_points": fit.n_points,
-            "poly_deg": deg,
-            "n_boot_ok": len(pcs),
-            "n_boot": n_boot,
-            "ds": ds,
-        },
+        "crossings": {k: summarize_crossing(v, boots[k]) for k, v in central.items()},
+        "collapse": {**collapse, "ds": ds},
     }
 
 
@@ -501,12 +552,13 @@ def run_threshold(
             "wall_seconds": c.wall_seconds,
         }
         if with_mwpm:
-            diff, se, z = _paired_difference(c.ml_fail, c.mwpm_fail, c.both_fail, n)
+            diff, se, z = _paired_difference(c.ml_fail, c.mwpm_fail, c.both_fail, n, c.ml_ties)
             row.update(
                 {
                     "mwpm_fail": c.mwpm_fail,
                     "mwpm_rate": c.mwpm_fail / n,
                     "mwpm_se": _jeffreys_se(c.mwpm_fail, n),
+                    "both_fail": c.both_fail,
                     "paired_mwpm_minus_ml": diff,
                     "paired_se": se,
                     "paired_z": z,

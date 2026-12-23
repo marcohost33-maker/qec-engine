@@ -294,7 +294,7 @@ Zwei methodisch unabhängige Wege, beide additiv (keine neuen Kern-Dependencies)
    **Gemessen (`results/planar-ml-threshold.json`, d=5/7/9/11/13, p=0.095–0.125,
    200k/200k/100k/50k/25k Samples je Zelle, 0 Gleichstände):** ML-Collapse
    **`p_c = 0.1084 [0.1078, 0.1089]`, `nu = 1.55 [1.46, 1.65]`** (χ²/dof 1.30); die paarweisen
-   Crossings mit d=13 enthalten den Literaturwert in ihren 95 %-CIs (5–13: 0.1093 [0.1079, 0.1103],
+   Crossings mit d=13 enthalten den Literaturwert in ihren 95 %-Bootstrap-Perzentilintervallen (nur Schussrauschen, bedingt auf „Kreuzung gefunden"; 5–13: 0.1093 [0.1079, 0.1103],
    7–13: 0.1091 [0.1075, 0.1106], 9–13: 0.1101 [0.1077, 0.1122]). **Ehrlich:** der Collapse in
    führender Ordnung (ohne Korrektur-zum-Scaling-Term) liegt ~0.0008 unter `0.10919(7)` und
    schließt ihn knapp aus — bei d≤13 mit offenen Rändern erwartbar; `nu` trifft `1.53(4)`.
@@ -317,10 +317,50 @@ Zwei methodisch unabhängige Wege, beide additiv (keine neuen Kern-Dependencies)
   `0.1084 ± 0.0007`. Der Literaturwert liegt im CI des größten Bins, nicht im All-d-CI; die
   frühere Formulierung „schließt ihn knapp aus" ist damit zurückgenommen. MWPM analog:
   `0.10289 / 0.10352 / 0.10369`, ± 0.0008.
-- **Offen:** Crossing-CIs unbedingt machen (Ausfälle zählen); Standardfehler von `U4`/`xi/L` je
+- **Offen (Stand 2026-12-02; Erledigung siehe Inkr.6):** Crossing-CIs unbedingt machen (Ausfälle zählen); Standardfehler von `U4`/`xi/L` je
   Zelle ins JSON; Bracket auch für L<L_max; größere L im MC nur mit besserem Sampler (Parallel Tempering oder exaktes planares
   Sampling); größere d im ML-Pfad nur approximativ (MPS, Bravyi/Suchara/Vargo 2014);
   Korrekturen-zum-Scaling-Fit.
 
 ---
 *Coworker Research | aus AdaptiveRG-QEC Spec v1.0 hardened | Inkr.4 (Brücke) DONE 2026-06-19*
+
+## ROADMAP-Inkr.6 — Reaudit #77/#78, exakter Decoder bis d=31, Korrekturen zum Scaling  [2026-12-23, Branch `claude/qec-engine-analysis-88uztw`]
+
+1. **Fail-closed-Schätzer (#77).** Ein Collapse aus einem einzigen Fehlerereignis wurde als
+   Schwelle ausgegeben (15 von 15 geprüften Einzelereignis-Lagen). Jetzt verweigern: Parameter am
+   Rand, nicht konvergierter Optimierer, nicht identifizierbares Design, zu wenig gemessene Raten
+   (0/15). Die Randprüfung allein ließ 2/15 durch. Positivkontrolle: der committete Collapse
+   wird mit 400/400 Refits bitgleich reproduziert. Relativierung: der alte Rangtest war bei
+   entartetem Polynomblock zu streng, nicht zu lasch.
+2. **Exakte Statistik (#78).** Gepaarte Differenz mit exakter Varianz auch bei Gleichständen
+   (multinomial), Ausfälle nach Grund gezählt, unbedingte Worst-Case-Intervalle, Standardfehler
+   von `U4`/`xi/L` je Zelle, Bracket für alle L, `n_boot`- und Duplikat-Prüfung.
+   Kleinbefund: einzelne committete Crossing-CIs in `planar-ml-threshold.json` weichen vom
+   heutigen Code um ~1e-5 ab, weil #76 die Nullbehandlung nach der Erzeugung änderte.
+3. **Exakter ML-Decoder in Polynomialzeit (`planar_fermion.py`).** Freie Fermionen statt `2^(d-1)`
+   Zustände; Orthogonalitätsdefekt als Zertifikat je Sample (Abbruch > 1e-9). Alle 35 Zellen der
+   alten Tabelle mit identischen Zählern reproduziert, gegen 50-stellige Arithmetik ~2e-16.
+4. **Registrierter Lauf d=5–31 (`planar_fss.py`).** Plan, Modelle und Mittelungsregel per
+   Fingerprint fixiert und vor der Datennahme an künstlichen Daten kalibriert. Ergebnis, Gates
+   P1–P7 alle PASS (`results/planar-fss-d31.json`): ML `p_c = 0.10929 ± 0.00018`,
+   `nu = 1.56 ± 0.04`; MWPM `0.10288 ± 0.00011`, `nu = 1.48 ± 0.04`; keine Gleichstände.
+   Führende Ordnung auf allen d: P = 0.007 für ML, verworfen.
+   **Post hoc** (`results/planar-fss-d31-robustness.json`): sieben Varianten (Polynomgrad,
+   Fenster, Distanz-Teilmengen) geben ML 0.10911–0.10929, MWPM 0.10249–0.10304. Abdeckung des
+   95 %-Intervalls: ML 0.84–0.99, MWPM 0.85–0.97, am schlechtesten bei ω = 0.7; ein Fit führender
+   Ordnung mit rein statistischem Fehler deckt für ML praktisch nie (≤ 0.001).
+5. **RBIM-Monte-Carlo mit float64-Kern.** Gleiche Seeds und Parameter
+   (`…-mc-float64.json`): im Mittel < 0.1 Standardfehler Verschiebung, `xi/L`-`p_c`
+   0.1100 → 0.1103; der float32-Fehler war hier folgenlos. **[KORREKTUR]** Dieser Lauf ist bei L=12
+   NICHT äquilibriert (z = 3.07 bei p=0.095, kombiniert 3.56). Auf denselben Bonds schließt
+   sich das Bracket mit vierfachem Burn-in. Der Folgelauf `…-mc-float64-long.json`
+   (4000/16000/32000/64000 Sweeps; die Wahl fiel NACH diesem Befund) ist für alle L zertifiziert:
+   `xi/L` `p_c = 0.1095 [0.1067, 0.1122]`, `U4` `0.1103 [0.1072, 0.1129]`.
+   „Zertifiziert" heißt: bei 1000 Realisierungen kein Rückstand auflösbar.
+
+**Offen:** ω an der Primärquelle prüfen (arXiv war aus der Arbeitsumgebung nicht erreichbar);
+L≥16 im MC nur mit besserem Sampler (Parallel Tempering); MWPM liegt 1.5
+kombinierte Fehler unter dem Literaturwert 0.1031(1) (die Teilmenge d=7,11,17,25 gibt
+0.1025 ± 0.0003), das ist nicht aufgeklärt; Sinter + sequential
+stopping (#42); Echtzeit-Profiling; qLDPC-Adapter; Übertragung auf Circuit-Level-Rauschen.

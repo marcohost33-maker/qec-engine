@@ -518,3 +518,137 @@ def test_evidence_json_is_strict_and_missing_crossings_are_null():
         raise AssertionError(f"non-standard JSON token {token}")
 
     json.loads(path.read_text(encoding="utf-8"), parse_constant=no_constants)
+
+
+# --- Issue #77/#78: rank loss, boundary fits, refusal accounting, standard errors -------------
+
+
+def test_rank_deficient_polynomial_block_is_refused() -> None:
+    """R3-02: a perfect-collapse design with only THREE distinct scaling variables z does not
+    determine a cubic. QR returns a column outside the span of the block, so the old verdict
+    rested on an arbitrary direction."""
+    pc, nu, norm = 0.11, 1.5, 20.0
+    Ls = np.repeat([6.0, 8.0, 10.0, 12.0], 3)
+    ps = pc + np.tile([-0.5, 0.25, 0.75], 4) / (Ls ** (1 / nu) * norm)
+    z = (ps - pc) * Ls ** (1 / nu) * norm
+    X = np.column_stack([z**k for k in range(4)])
+    assert np.linalg.matrix_rank(X) == 3
+    q, _ = np.linalg.qr(X)
+    u = np.linalg.svd(X)[0][:, :3]
+    assert np.linalg.norm(q - u @ (u.T @ q)) > 0.5  # a full spurious direction
+    args = (ps, Ls, np.ones(12), np.full(12, 0.02), pc, nu)
+    assert _ident_verdict(*args, np.array([1.0, 0.5, 0.1, 0.02]), norm) is False
+    # positive control: three distinct z determine a quadratic, and L varies at fixed z
+    assert _ident_verdict(*args, np.array([1.0, 0.5, 0.1]), norm) is True
+
+
+@pytest.mark.parametrize(("pc_true", "nu_true"), [(0.14, 1.5), (0.109, 30.0)])
+def test_fit_on_a_parameter_bound_is_not_an_estimate(pc_true: float, nu_true: float) -> None:
+    """Threshold outside the window, or curves without any L dependence (nu -> inf)."""
+    y = np.tanh((_PS_ID - pc_true) * _LS_ID ** (1 / nu_true) * 3)
+    f = F.fit_collapse(_PS_ID, _LS_ID, y, np.full(28, 0.02), pc0=0.11, nu0=1.5)
+    assert f.at_bound and not f.determined
+    assert f.undetermined_reason == "at_parameter_bound"
+    ok = F.fit_collapse(_PS_ID, _LS_ID, _G_ID, np.full(28, 0.02), pc0=0.11, nu0=1.5)
+    assert ok.determined and ok.undetermined_reason is None and not ok.at_bound
+
+
+def test_worst_case_ci_places_failures_at_the_unfavourable_end() -> None:
+    b = np.random.default_rng(3).normal(0.11, 0.001, 400)
+    assert F.worst_case_ci(b) == F._percentiles(b)[:2]  # no failures: identical
+    b5 = b.copy()
+    b5[:5] = np.nan  # 1.25 % < 2.5 %: finite and never narrower than the conditional CI
+    lo, hi = F.worst_case_ci(b5)
+    clo, chi, _ = F._percentiles(b5)
+    assert lo <= clo and hi >= chi
+    b40 = b.copy()
+    b40[:40] = np.nan  # 10 %: both ends may lie outside the window
+    assert all(math.isnan(v) for v in F.worst_case_ci(b40))
+    assert all(math.isfinite(v) for v in F._percentiles(b40))  # the conditional CI hides it
+
+
+def test_refused_replicates_are_counted_by_reason() -> None:
+    P, LL, Y = _PS_ID, _LS_ID, 1.3 + 0.4 * _G_ID
+    flat, bad = np.full(28, 1.3), Y.copy()
+    bad[0] = np.nan
+    edge = np.tanh((P - 0.14) * LL ** (1 / 1.5) * 3)
+    r = F.summarize_collapse(
+        P, LL, Y, np.full(28, 0.02), np.array([Y, flat, bad, edge]), pc0=0.11, nu0=1.5, deg=3
+    )
+    assert r["status"] == "estimated" and r["n_boot_ok"] == 1 and r["n_boot"] == 4
+    assert r["boot_refused"] == {
+        "not_identifiable": 1,
+        "non_finite_observable": 1,
+        "at_parameter_bound": 1,
+    }
+
+
+@pytest.mark.parametrize("n_boot", [0, 9, -1, True, 20.0, "40"])
+def test_n_boot_is_validated(n_boot) -> None:
+    cells = _synthetic_cells(noise=0.05, seed=0, Ls=(8, 12))
+    for fn in (F.bootstrap_crossings, F.bootstrap_collapse):
+        with pytest.raises(ValueError, match="n_boot"):
+            fn(cells, obs="u4", n_boot=n_boot, seed=0)
+
+
+def test_cell_standard_errors_match_the_disorder_bootstrap() -> None:
+    """Independent check of the delta method: resampled realisations of a real cell."""
+    c = F.simulate_cell(0.11, 6, n_disorder=400, n_records=60, burn_in=200, base_seed=5)
+    se = F.cell_standard_errors(c)
+    rng = np.random.default_rng(1)
+    bs = [F.cell_stats(c, rng.integers(400, size=400)) for _ in range(2000)]
+    for key in ("u4", "xi_over_l", "m2", "q2"):
+        ref = float(np.std([getattr(b, key) for b in bs], ddof=1))
+        assert se[f"{key}_se"] == pytest.approx(ref, rel=0.10), key
+
+
+def test_run_fss_brackets_every_requested_size() -> None:
+    kw = dict(
+        Ls=[4, 6], ps=[0.09, 0.10, 0.11, 0.12, 0.13], n_disorder=6, n_records=10,
+        burn_in={4: 8, 6: 8}, base_seed=1, n_boot=10, bracket_ps=[0.11], verbose=False,
+    )  # fmt: skip
+    rep = F.run_fss(**kw, bracket_Ls=[4, 6])
+    assert [b["L"] for b in rep["equilibration_brackets"]] == [4, 6]
+    assert [b["L"] for b in rep["equilibration_doubling"]] == [4, 6]
+    assert rep["parameters"]["bracket_Ls"] == [4, 6]
+    for row in rep["cells"]:
+        assert row["u4_se"] > 0 and row["xi_over_l_se"] > 0
+        assert row["ess_records"] == pytest.approx(10 / (2 * row["tau_int_records"]))
+    with pytest.raises(ValueError, match="subset"):
+        F.run_fss(**kw, bracket_Ls=[8])
+
+
+def test_equilibration_verdict_combines_signed_brackets() -> None:
+    def br(L, *zs):
+        return [{"L": L, "z": z} for z in zs]
+
+    v = F.equilibration_verdict([*br(6, 0.4, -0.6), *br(10, 2.5, 2.4), *br(12, 3.1, -3.0)])
+    assert v["6"]["certified"] is True
+    assert v["10"]["certified"] is False and v["10"]["z_combined"] == pytest.approx(3.465, abs=1e-3)
+    assert v["12"]["certified"] is False  # single violation although the signs cancel
+    for bad in (float("nan"), None):  # None = NaN after the strict-JSON round trip
+        assert F.equilibration_verdict(br(8, 0.1, bad))["8"]["certified"] is False
+
+
+def test_short_burn_in_artefact_is_flagged_as_not_equilibrated() -> None:
+    """Real negative control: with 16000 sweeps the L = 12 bracket fails (z = 3.07); it closes
+    with 64000 sweeps on the same bonds."""
+    import json
+    from pathlib import Path
+
+    res = Path(__file__).resolve().parents[1] / "results"
+    rep = json.loads((res / "rbim-nishimori-fss-mc-float64.json").read_text(encoding="utf-8"))
+    v = F.equilibration_verdict(rep["equilibration_brackets"])
+    assert v["6"]["certified"] and v["8"]["certified"] and not v["12"]["certified"]
+
+
+def test_committed_long_burn_in_artefact_is_certified() -> None:
+    import json
+    from pathlib import Path
+
+    f = Path(__file__).resolve().parents[1] / "results" / "rbim-nishimori-fss-mc-float64-long.json"
+    rep = json.loads(f.read_text(encoding="utf-8"), parse_constant=lambda c: pytest.fail(c))
+    v = F.equilibration_verdict(rep["equilibration_brackets"])
+    assert set(v) == {"6", "8", "10", "12"} and all(r["certified"] for r in v.values())
+    assert rep["nishimori_oracles"]["all_pass_4sigma"] is True
+    assert round(rep["collapse"]["xi_over_l"]["all_L"]["pc"], 4) == 0.1095
