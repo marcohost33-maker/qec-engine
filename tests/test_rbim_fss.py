@@ -616,3 +616,27 @@ def test_run_fss_brackets_every_requested_size() -> None:
         assert row["ess_records"] == pytest.approx(10 / (2 * row["tau_int_records"]))
     with pytest.raises(ValueError, match="subset"):
         F.run_fss(**kw, bracket_Ls=[8])
+
+
+def test_equilibration_verdict_combines_signed_brackets() -> None:
+    def br(L, *zs):
+        return [{"L": L, "z": z} for z in zs]
+
+    v = F.equilibration_verdict([*br(6, 0.4, -0.6), *br(10, 2.5, 2.4), *br(12, 3.1, -3.0)])
+    assert v["6"]["certified"] is True
+    assert v["10"]["certified"] is False and v["10"]["z_combined"] == pytest.approx(3.465, abs=1e-3)
+    assert v["12"]["certified"] is False  # single violation although the signs cancel
+    for bad in (float("nan"), None):  # None = NaN after the strict-JSON round trip
+        assert F.equilibration_verdict(br(8, 0.1, bad))["8"]["certified"] is False
+
+
+def test_short_burn_in_artefact_is_flagged_as_not_equilibrated() -> None:
+    """Real negative control: with 16000 sweeps the L = 12 bracket fails (z = 3.07); it closes
+    with 64000 sweeps on the same bonds."""
+    import json
+    from pathlib import Path
+
+    res = Path(__file__).resolve().parents[1] / "results"
+    rep = json.loads((res / "rbim-nishimori-fss-mc-float64.json").read_text(encoding="utf-8"))
+    v = F.equilibration_verdict(rep["equilibration_brackets"])
+    assert v["6"]["certified"] and v["8"]["certified"] and not v["12"]["certified"]

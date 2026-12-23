@@ -93,6 +93,7 @@ __all__ = [
     "nishimori_checks",
     "equilibration_bracket",
     "equilibration_doubling",
+    "equilibration_verdict",
     "crossing_point",
     "fit_collapse",
     "worst_case_ci",
@@ -474,6 +475,31 @@ def equilibration_bracket(aligned: CellSamples, hot: CellSamples) -> dict[str, f
         "u4_aligned": _u4(aligned.m2, aligned.m4),
         "u4_hot": _u4(hot.m2, hot.m4),
     }
+
+
+def equilibration_verdict(brackets: Sequence[dict], z_max: float = 3.0) -> dict[str, dict]:
+    """Fail-closed verdict per L from its hot/aligned brackets.
+
+    Incomplete equilibration has a SIGN (aligned relaxes from above, hot from below), so
+    several brackets that are each below ``z_max`` can still be a clear signal together. The
+    cells of one L use independent bonds and are combined as ``sum z / sqrt(k)`` (Stouffer).
+    ``certified`` needs every ``|z| < z_max`` AND ``|z_combined| < z_max``; it means "no lag
+    resolved at this disorder statistics", not a proof of equilibrium.
+    """
+    by_L: dict[int, list[float]] = {}
+    for r in brackets:
+        z = r["z"]
+        by_L.setdefault(int(r["L"]), []).append(math.nan if z is None else float(z))
+    out = {}
+    for L, zs in sorted(by_L.items()):
+        comb = sum(zs) / math.sqrt(len(zs))
+        out[str(L)] = {
+            "n_brackets": len(zs),
+            "max_abs_z": max(abs(z) for z in zs) if all(map(math.isfinite, zs)) else math.nan,
+            "z_combined": comb,
+            "certified": all(abs(z) < z_max for z in zs) and abs(comb) < z_max,
+        }
+    return out
 
 
 def equilibration_doubling(long: CellSamples, short: CellSamples) -> dict[str, float]:
@@ -1146,6 +1172,7 @@ def run_fss(
             ),
         },
         "equilibration_brackets": brackets,
+        "equilibration_verdict": equilibration_verdict(brackets),
         "equilibration_doubling": doublings,
         "cells": rows,
         "crossings": crossings,
@@ -1233,7 +1260,7 @@ def _main(argv: Sequence[str] | None = None) -> int:
     # Strict JSON: a crossing that does not exist is null, never the non-standard NaN token.
     report = _json_safe(report)
     a.json.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
-    keys = ("nishimori_oracles", "equilibration_brackets", "equilibration_doubling", "collapse")
+    keys = ("nishimori_oracles", "equilibration_brackets", "equilibration_verdict", "collapse")
     summary = {k: report[k] for k in keys}
     print(json.dumps(summary, indent=2, allow_nan=False))
     print(f"wrote {a.json}")
