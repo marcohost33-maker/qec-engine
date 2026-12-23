@@ -88,12 +88,16 @@ __all__ = [
     "CollapseFit",
     "simulate_cell",
     "cell_stats",
+    "cell_standard_errors",
     "nishimori_energy",
     "nishimori_checks",
     "equilibration_bracket",
     "equilibration_doubling",
     "crossing_point",
     "fit_collapse",
+    "worst_case_ci",
+    "summarize_crossing",
+    "summarize_collapse",
     "bootstrap_crossings",
     "bootstrap_collapse",
     "run_fss",
@@ -370,6 +374,36 @@ def cell_stats(c: CellSamples, idx: np.ndarray | None = None) -> CellStats:
     )
 
 
+def cell_standard_errors(c: CellSamples) -> dict[str, float]:
+    """Disorder standard errors of the cell observables (delta method, realisations iid).
+
+    ``U4 = B/A^2`` and ``xi/L = g(R)``, ``R = N A/F`` are smooth functions of the means
+    ``A = [<m^2>]``, ``B = [<m^4>]``, ``F = [<|S(k)|^2>]/N``; the SE is that of the mean of the
+    linearised per-realisation influence values. The thermal noise of each realisation is
+    contained in the scatter between realisations and needs no separate term.
+    """
+    n = c.n_disorder
+
+    def sem(x: np.ndarray) -> float:
+        return float(np.std(x, ddof=1) / math.sqrt(n)) if n > 1 else float("nan")
+
+    a, b, f = float(np.mean(c.m2)), float(np.mean(c.m4)), float(np.mean(c.fk))
+    u4_se = sem(c.m4 / (a * a) - 2.0 * b * c.m2 / a**3) if a > 0 else float("nan")
+    xi = _xi_over_l(c.m2, c.fk, c.L)
+    if math.isfinite(xi) and xi > 0.0:
+        ratio = a * c.L * c.L / f
+        d_ratio = c.L * c.L * (c.m2 / f - a * c.fk / (f * f))
+        xi_se = 0.5 * xi / (ratio - 1.0) * sem(d_ratio)
+    else:
+        xi_se = float("nan")
+    return {
+        "u4_se": u4_se,
+        "xi_over_l_se": xi_se,
+        "m2_se": sem(c.m2),
+        "q2_se": sem(c.q2),
+    }
+
+
 def nishimori_energy(p: float) -> float:
     """Exact disorder-averaged energy per spin on the Nishimori line (square lattice)."""
     return -2.0 * math.tanh(nishimori_beta(p))
@@ -538,9 +572,26 @@ class CollapseFit:
     coef: tuple[float, ...]
     n_points: int
     success: bool
-    """Optimizer convergence only. A usable estimate needs ``success and identifiable``."""
+    """Optimizer convergence only. A usable estimate needs :attr:`determined`."""
     identifiable: bool = False
     """True only if (p_c, nu) are locally identified (:func:`_collapse_identifiable`)."""
+    at_bound: bool = False
+    """p_c or nu sits on (or within ``_BOUND_RTOL`` of) its box constraint (Issue #77)."""
+
+    @property
+    def undetermined_reason(self) -> str | None:
+        """First gate that refuses the fit as an estimate; ``None`` = usable estimate."""
+        if not self.success:
+            return "optimizer_not_converged"
+        if not self.identifiable:
+            return "not_identifiable"
+        if self.at_bound:
+            return "at_parameter_bound"
+        return None
+
+    @property
+    def determined(self) -> bool:
+        return self.undetermined_reason is None
 
 
 # Identifiability of (p_c, nu) in the collapse (Codex review PR #76): smallest singular value
@@ -553,6 +604,12 @@ class CollapseFit:
 # 3.2e-3 (4.2e-9 after shifting y by +1e6), the committed planar ML/MWPM data 2.2e-2/2.4e-2.
 # 1e-12 leaves about four decades on both sides.
 _COLLAPSE_IDENT_RTOL = 1e-12
+
+# A fit within this fraction of the box width from a box constraint is a boundary solution:
+# the constraint, not the data, fixes the parameter, and the percentile bootstrap is not
+# consistent there (Andrews, Econometrica 68, 399 (2000)). The trust-region optimizer keeps
+# its iterates strictly inside the box, so an exact comparison would miss it.
+_BOUND_RTOL = 1e-3
 
 
 def _collapse_identifiable(
@@ -571,6 +628,12 @@ def _collapse_identifiable(
     False, because the accepting branch hangs on a strict ``>`` that must be TRUE.
     Non-finite intermediates are handled by the explicit check below, so a caller's strict
     ``np.errstate`` must not turn them into an exception.
+
+    The projection needs the SPAN of the polynomial columns. For a rank-deficient block QR
+    returns extra ``q`` columns outside that span (audit R3-02). Since ``span(q)`` still
+    contains the block, this could only over-project, i.e. err towards "not identifiable",
+    but the singular value would then depend on arbitrary directions. Such a design does not
+    determine the polynomial itself (fewer distinct ``z`` than coefficients) and is refused.
     """
     with np.errstate(all="ignore"):
         lp = Ls ** (1.0 / nu)
@@ -581,6 +644,14 @@ def _collapse_identifiable(
         )
         j_coef = np.column_stack([z**k / sigma for k in range(coef.size)])
     if not (np.all(np.isfinite(j_theta)) and np.all(np.isfinite(j_coef))):
+        return False
+    col = np.linalg.norm(j_coef, axis=0)
+    if not np.all(col > 0.0):
+        return False
+    s_coef = np.linalg.svd(j_coef / col, compute_uv=False)
+    if s_coef.size < coef.size:
+        return False
+    if not s_coef[-1] > np.finfo(np.float64).eps * max(j_coef.shape) * s_coef[0]:
         return False
     q, _ = np.linalg.qr(j_coef)
     s = np.linalg.svd(j_theta - q @ (q.T @ j_theta), compute_uv=False)
@@ -637,6 +708,9 @@ def fit_collapse(
     identifiable = _collapse_identifiable(
         ps, Ls, y, sigma, float(res.x[0]), float(res.x[1]), res.x[2:], norm
     )
+    at_bound = any(
+        min(res.x[i] - lo[i], hi[i] - res.x[i]) <= _BOUND_RTOL * (hi[i] - lo[i]) for i in (0, 1)
+    )
     return CollapseFit(
         pc=float(res.x[0]) if identifiable else float("nan"),
         nu=float(res.x[1]) if identifiable else float("nan"),
@@ -645,6 +719,7 @@ def fit_collapse(
         n_points=int(ps.size),
         success=bool(res.success),
         identifiable=identifiable,
+        at_bound=bool(at_bound),
     )
 
 
@@ -696,12 +771,131 @@ def _percentiles(b: np.ndarray) -> tuple[float, float, float]:
     )
 
 
+def worst_case_ci(b: np.ndarray) -> tuple[float, float]:
+    """Percentile interval over ALL replicates, failed ones placed at the unfavourable end.
+
+    The ordinary percentile interval is conditional on the replicate having produced a value
+    (a crossing inside the window, a determined refit). A failed replicate carries only the
+    information "not inside the window", on an unknown side. The lower end is therefore the
+    2.5 % quantile with every failure counted as ``-inf``, the upper end the 97.5 % quantile
+    with every failure counted as ``+inf`` (worst-case bounds, no missing-at-random
+    assumption). An end that falls on a failure is unbounded inside the window -> ``nan``.
+    Without failures this is exactly the ordinary percentile interval.
+    """
+    b = np.asarray(b, dtype=np.float64)
+    fail = ~np.isfinite(b)
+    if not fail.any():
+        lo, hi, _ = _percentiles(b)
+        return lo, hi
+    lo = float(np.quantile(np.where(fail, -np.inf, b), 0.025, method="lower"))
+    hi = float(np.quantile(np.where(fail, np.inf, b), 0.975, method="higher"))
+    return (lo if math.isfinite(lo) else math.nan, hi if math.isfinite(hi) else math.nan)
+
+
+def summarize_crossing(point: float, boots: Sequence[float]) -> dict[str, float]:
+    """Crossing + conditional percentile CI + worst-case CI + share of failed replicates."""
+    b = np.asarray(boots, dtype=np.float64)
+    lo, hi, se = _percentiles(b)
+    wlo, whi = worst_case_ci(b) if b.size else (math.nan, math.nan)
+    return {
+        "p_cross": point,
+        "ci_lo": lo,
+        "ci_hi": hi,
+        "boot_se": se,
+        "boot_fail_frac": float(np.mean(~np.isfinite(b))) if b.size else float("nan"),
+        "ci_worst_lo": wlo,
+        "ci_worst_hi": whi,
+    }
+
+
+def summarize_collapse(
+    P: np.ndarray,
+    LL: np.ndarray,
+    Y: np.ndarray,
+    sigma: np.ndarray,
+    Yb: np.ndarray,
+    *,
+    pc0: float,
+    nu0: float,
+    deg: int,
+    supported: Callable[[np.ndarray], bool] | None = None,
+) -> dict:
+    """Point collapse fit + refits of the replicates ``Yb`` with full refusal accounting.
+
+    ``supported(y)`` is an optional data-support gate applied to the point data and to every
+    replicate. An undetermined point fit has no warm start and no CI: every replicate counts
+    as failed (no zero-width CI from identical, information-free replicates).
+    ``*_ci_lo/hi`` are percentiles over the ACCEPTED replicates (conditional);
+    ``*_ci_worst_lo/hi`` count refusals at the unfavourable end (:func:`worst_case_ci`).
+    """
+    fit = fit_collapse(P, LL, Y, sigma, pc0=pc0, nu0=nu0, deg=deg)
+    reason = fit.undetermined_reason
+    if reason is None and supported is not None and not supported(Y):
+        reason = "insufficient_support"
+    determined = reason is None
+    n_boot = len(Yb)
+    pcs, nus = np.full(n_boot, np.nan), np.full(n_boot, np.nan)
+    refused: dict[str, int] = {}
+    for i, yb in enumerate(Yb):
+        if not determined:
+            why = "point_fit_undetermined"
+        elif not np.all(np.isfinite(yb)):
+            why = "non_finite_observable"
+        elif supported is not None and not supported(yb):
+            why = "insufficient_support"
+        else:
+            f = fit_collapse(P, LL, yb, sigma, pc0=fit.pc, nu0=fit.nu, deg=deg)
+            why = f.undetermined_reason
+            if why is None:
+                pcs[i], nus[i] = f.pc, f.nu
+        if why is not None:
+            refused[why] = refused.get(why, 0) + 1
+    pc_lo, pc_hi, pc_se = _percentiles(pcs)
+    nu_lo, nu_hi, nu_se = _percentiles(nus)
+    pc_wlo, pc_whi = worst_case_ci(pcs)
+    nu_wlo, nu_whi = worst_case_ci(nus)
+    return {
+        "status": "estimated" if determined else "undetermined",
+        "undetermined_reason": reason,
+        "identifiable": fit.identifiable,
+        "at_parameter_bound": fit.at_bound,
+        "pc": fit.pc if determined else float("nan"),
+        "pc_ci_lo": pc_lo,
+        "pc_ci_hi": pc_hi,
+        "pc_boot_se": pc_se,
+        "pc_ci_worst_lo": pc_wlo,
+        "pc_ci_worst_hi": pc_whi,
+        "nu": fit.nu if determined else float("nan"),
+        "nu_ci_lo": nu_lo,
+        "nu_ci_hi": nu_hi,
+        "nu_boot_se": nu_se,
+        "nu_ci_worst_lo": nu_wlo,
+        "nu_ci_worst_hi": nu_whi,
+        "chi2_dof": fit.chi2_dof,
+        "n_points": fit.n_points,
+        "poly_deg": deg,
+        "n_boot_ok": int(np.isfinite(pcs).sum()),
+        "n_boot": n_boot,
+        "boot_refused": refused,
+    }
+
+
+def _require_n_boot(n_boot: int) -> int:
+    """Integer >= 10; a bool, a float or a tiny value would yield a silent degenerate CI."""
+    if isinstance(n_boot, (bool, np.bool_)) or not isinstance(n_boot, (int, np.integer)):
+        raise ValueError(f"n_boot must be an integer >= 10, got {n_boot!r}")
+    if n_boot < 10:
+        raise ValueError(f"n_boot must be >= 10, got {n_boot}")
+    return int(n_boot)
+
+
 def bootstrap_crossings(
     cells: Sequence[CellSamples], *, obs: str, n_boot: int, seed: int
 ) -> dict[str, dict[str, float]]:
     """Pairwise crossings with percentile CIs (resampling realisations per cell)."""
     if obs not in _OBS:
         raise ValueError(f"unknown observable {obs!r}; choose from {sorted(_OBS)}")
+    n_boot = _require_n_boot(n_boot)
     Ls, ps = _grid(cells)
     central = _crossings(_stats_grid(cells, None), Ls, ps, obs)
     rng = np.random.default_rng(seed)
@@ -709,18 +903,7 @@ def bootstrap_crossings(
     for _ in range(n_boot):
         for k, v in _crossings(_stats_grid(cells, rng), Ls, ps, obs).items():
             boots[k].append(v)
-    out = {}
-    for k, v in central.items():
-        b = np.asarray(boots[k])
-        lo, hi, se = _percentiles(b)
-        out[k] = {
-            "p_cross": v,
-            "ci_lo": lo,
-            "ci_hi": hi,
-            "boot_se": se,
-            "boot_fail_frac": float(np.mean(~np.isfinite(b))) if b.size else float("nan"),
-        }
-    return out
+    return {k: summarize_crossing(v, boots[k]) for k, v in central.items()}
 
 
 def _collapse_arrays(
@@ -748,8 +931,7 @@ def bootstrap_collapse(
     """Scaling-collapse (pc, nu) with bootstrap CIs; sigma per cell from the bootstrap."""
     if obs not in _OBS:
         raise ValueError(f"unknown observable {obs!r}; choose from {sorted(_OBS)}")
-    if n_boot < 10:
-        raise ValueError(f"n_boot must be >= 10, got {n_boot}")
+    n_boot = _require_n_boot(n_boot)
     Ls, ps = _grid(cells)
     rng = np.random.default_rng(seed)
     P, LL, Y = _collapse_arrays(_stats_grid(cells, None), Ls, ps, obs)
@@ -757,37 +939,8 @@ def bootstrap_collapse(
         [_collapse_arrays(_stats_grid(cells, rng), Ls, ps, obs)[2] for _ in range(n_boot)]
     )
     sigma = np.nanstd(Yb, axis=0, ddof=1)
-    fit = fit_collapse(P, LL, Y, sigma, pc0=pc0, nu0=nu0, deg=deg)
-    determined = fit.success and fit.identifiable
-    pcs, nus = [], []
-    # An undetermined point fit has no warm start and no CI: every replicate counts as failed
-    # (no zero-width CI from identical, information-free replicates).
-    for yb in Yb if determined else ():
-        if np.all(np.isfinite(yb)):
-            f = fit_collapse(P, LL, yb, sigma, pc0=fit.pc, nu0=fit.nu, deg=deg)
-            if f.success and f.identifiable:
-                pcs.append(f.pc)
-                nus.append(f.nu)
-    pc_lo, pc_hi, pc_se = _percentiles(np.asarray(pcs))
-    nu_lo, nu_hi, nu_se = _percentiles(np.asarray(nus))
-    return {
-        "status": "estimated" if determined else "undetermined",
-        "identifiable": fit.identifiable,
-        "pc": fit.pc if determined else float("nan"),
-        "pc_ci_lo": pc_lo,
-        "pc_ci_hi": pc_hi,
-        "pc_boot_se": pc_se,
-        "nu": fit.nu if determined else float("nan"),
-        "nu_ci_lo": nu_lo,
-        "nu_ci_hi": nu_hi,
-        "nu_boot_se": nu_se,
-        "chi2_dof": fit.chi2_dof,
-        "n_points": fit.n_points,
-        "poly_deg": deg,
-        "n_boot_ok": len(pcs),
-        "n_boot": n_boot,
-        "Ls": Ls,
-    }
+    res = summarize_collapse(P, LL, Y, sigma, Yb, pc0=pc0, nu0=nu0, deg=deg)
+    return {**res, "Ls": Ls}
 
 
 # ---------------------------------------------------------------------------
@@ -826,19 +979,22 @@ def run_fss(
     n_boot: int = 400,
     workers: int = 1,
     bracket_ps: Sequence[float] = (),
+    bracket_Ls: Sequence[int] | None = None,
     verbose: bool = True,
 ) -> dict:
     """Full grid + exact oracles + bracket + crossings + collapse -> evidence-pack dict.
 
     ``burn_in`` maps L -> sweeps (critical slowing down: it must grow with L).
-    ``bracket_ps`` adds, for the LARGEST-L cells at those p values, a hot-start
-    twin (:func:`equilibration_bracket`) and an aligned twin with a quarter of the
-    burn-in (:func:`equilibration_doubling`). Both reuse the production bonds.
+    ``bracket_ps`` adds, for the ``bracket_Ls`` cells (default: only the largest L) at those
+    p values, a hot-start twin (:func:`equilibration_bracket`) and an aligned twin with a
+    quarter of the burn-in (:func:`equilibration_doubling`). Both reuse the production bonds.
     """
     missing = [L for L in Ls if L not in burn_in]
     if missing:
         raise ValueError(f"burn_in has no entry for L={missing}")
-    L_max = max(Ls)
+    br_Ls = [max(Ls)] if bracket_Ls is None else sorted(set(bracket_Ls))
+    if any(L not in Ls for L in br_Ls):
+        raise ValueError(f"bracket_Ls={br_Ls} must be a subset of Ls={list(Ls)}")
     jobs = []
     for L in Ls:
         for p in ps:
@@ -854,11 +1010,12 @@ def run_fss(
     for p in bracket_ps:
         if p not in ps:
             raise ValueError(f"bracket p={p} is not on the grid")
-        if burn_in[L_max] < 4:
-            raise ValueError("burn_in of the largest L must be >= 4 for the quarter-burn-in twin")
-        kw = dict(jobs[0][2], burn_in=burn_in[L_max], start="hot")
-        jobs.append((p, L_max, kw))
-        jobs.append((p, L_max, dict(kw, burn_in=burn_in[L_max] // 4, start="aligned")))
+        for L in br_Ls:
+            if burn_in[L] < 4:
+                raise ValueError("burn_in of a bracketed L must be >= 4 for the quarter twin")
+            kw = dict(jobs[0][2], burn_in=burn_in[L], start="hot")
+            jobs.append((p, L, kw))
+            jobs.append((p, L, dict(kw, burn_in=burn_in[L] // 4, start="aligned")))
     # Largest cells first so the pool is not left waiting on one long job.
     order = sorted(range(len(jobs)), key=lambda i: -jobs[i][1])
     results: list[CellSamples | None] = [None] * len(jobs)
@@ -899,7 +1056,9 @@ def run_fss(
                 "energy_z": chk.energy_z,
                 "identity_m2_minus_q2": chk.m2_minus_q2,
                 "identity_z": chk.identity_z,
+                **cell_standard_errors(c),
                 "tau_int_records": c.tau_int_records,
+                "ess_records": c.n_records / (2.0 * c.tau_int_records),
                 "wall_seconds": c.wall_seconds,
             }
         )
@@ -936,7 +1095,8 @@ def run_fss(
         "claim_tier": "FSS-supported simulation, small L (no correction-to-scaling control)",
         "model": "2D +/-J RBIM, periodic, Nishimori line beta = 0.5 ln((1-p)/p)",
         "sampler": (
-            "vectorised checkerboard heat-bath, aligned (planted-gauge) start, "
+            "vectorised checkerboard heat-bath (float64 flip table, 53-bit uniforms), "
+            "aligned (planted-gauge) start, "
             "2 independent thermal replicas per disorder realisation"
         ),
         "rng_policy": (
@@ -954,6 +1114,7 @@ def run_fss(
             "base_seed": base_seed,
             "n_boot": n_boot,
             "bracket_ps": list(bracket_ps),
+            "bracket_Ls": list(br_Ls) if len(bracket_ps) else [],
         },
         "environment": _environment(),
         "literature": {
@@ -979,6 +1140,10 @@ def run_fss(
             "max_abs_z": max(z_all),
             "n_cells": len(checks),
             "max_tau_int_over_n_records": max(tau_ratio) if tau_ratio else float("nan"),
+            "tau_int_scope": (
+                "tau_int_records / ess_records: autocorrelation of m^2 AVERAGED over the first "
+                "chunk of realisations; single slow realisations can be far slower"
+            ),
         },
         "equilibration_brackets": brackets,
         "equilibration_doubling": doublings,
@@ -1039,6 +1204,9 @@ def _main(argv: Sequence[str] | None = None) -> int:
         help="L:sweeps pairs",
     )
     ap.add_argument("--bracket-ps", type=float, nargs="*", default=[0.095, 0.110])
+    ap.add_argument(
+        "--bracket-Ls", type=int, nargs="*", default=None, help="default: only the largest L"
+    )
     ap.add_argument("--n-boot", type=int, default=400)
     ap.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     ap.add_argument("--seed", type=int, default=20260925)
@@ -1057,6 +1225,7 @@ def _main(argv: Sequence[str] | None = None) -> int:
         n_boot=a.n_boot,
         workers=a.workers,
         bracket_ps=a.bracket_ps,
+        bracket_Ls=a.bracket_Ls,
     )
     report["wall_seconds_total"] = time.perf_counter() - t0
     report["command"] = "python -m adaptiverg_qec.rbim_fss " + " ".join(raw)
