@@ -33,7 +33,9 @@ of disorder samples and both cosets; the vector is renormalised after every
 row (log scale accumulated). Cost ``O(d^2 2^(d-1))`` per partition function,
 so this exact decoder is practical for ``d <= 13`` -- the regime where
 Bravyi, Suchara & Vargo (PRA 90, 032326 (2014)) switch to an approximate MPS
-contraction for larger codes.
+contraction for larger codes. For pure bit-flip noise :mod:`planar_fermion` gives the
+same number exactly in polynomial time (``engine="fermion"``); this contraction remains the
+independent reference for it.
 
 Paired baseline: PyMatching MWPM on the SAME parity-check matrix and the SAME
 error samples (optional ``[surface]`` extra), so ML <= MWPM becomes a paired,
@@ -224,12 +226,14 @@ def mwpm_decode_fails(code: PlanarCode, errors: np.ndarray) -> np.ndarray:
         raise ImportError('mwpm_decode_fails needs pip install ".[surface]"') from exc
     E = np.asarray(errors, dtype=np.uint8)
     matching = pymatching.Matching(code.checks)
-    synd = (E.astype(np.int64) @ code.checks.T.astype(np.int64)) % 2
+    # float32 BLAS products: the sums are integers <= n << 2^24, hence exact.
+    H_t = code.checks.T.astype(np.float32)
+    synd = (E.astype(np.float32) @ H_t) % 2
     corr = matching.decode_batch(synd.astype(np.uint8))
-    resid = (E ^ corr.astype(np.uint8)).astype(np.int64)
-    if np.any((resid @ code.checks.T.astype(np.int64)) % 2):
+    resid = (E ^ corr.astype(np.uint8)).astype(np.float32)
+    if np.any((resid @ H_t) % 2):
         raise RuntimeError("MWPM correction does not reproduce the syndrome")
-    return ((resid @ code.zbar.astype(np.int64)) % 2).astype(np.float64)
+    return ((resid @ code.zbar.astype(np.float32)) % 2).astype(np.float64)
 
 
 def exact_coset_log_probs(code: PlanarCode, error: np.ndarray, p: float) -> tuple[float, float]:
@@ -277,6 +281,8 @@ class DecoderCell:
     both_fail: float
     """Sum of ``ml * mwpm`` over the samples (a tie on an MWPM failure counts 1/2)."""
     wall_seconds: float
+    ml_tie_mwpm_fail: int = 0
+    """ML ties on which MWPM fails; with the marginals this fixes the full 3 x 2 table."""
 
 
 def simulate_decoders(
@@ -287,8 +293,19 @@ def simulate_decoders(
     base_seed: int,
     chunk: int = 1000,
     with_mwpm: bool = True,
+    engine: str = "transfer",
 ) -> DecoderCell:
-    """Sample iid bit-flip errors and decode each sample with ML (and MWPM)."""
+    """Sample iid bit-flip errors and decode each sample with ML (and MWPM).
+
+    ``engine``: ``"transfer"`` (state vector, ``2^(d-1)``) or ``"fermion"``
+    (:mod:`planar_fermion`, polynomial). Both are exact and see the same samples.
+    """
+    if engine == "transfer":
+        decode = ml_decode_fails
+    elif engine == "fermion":
+        from .planar_fermion import ml_decode_fails_fermion as decode
+    else:
+        raise ValueError(f"engine must be 'transfer' or 'fermion', got {engine!r}")
     if not isinstance(shots, (int, np.integer)) or shots < 1:
         raise ValueError(f"shots must be an integer >= 1, got {shots!r}")
     if not (0.0 < p < 0.5):
@@ -298,17 +315,18 @@ def simulate_decoders(
     code = planar_code(d)
     t0 = time.perf_counter()
     ml = mw = both = 0.0
-    ties = 0
+    ties = tie_mw = 0
     for k, lo in enumerate(range(0, shots, chunk)):
         m = min(chunk, shots - lo)
         E = (_cell_rng(base_seed, d, p, k).random((m, code.n)) < p).astype(np.uint8)
-        f_ml = ml_decode_fails(code, E, p)
+        f_ml = decode(code, E, p)
         ml += float(f_ml.sum())
         ties += int(np.sum(f_ml == 0.5))
         if with_mwpm:
             f_mw = mwpm_decode_fails(code, E)
             mw += float(f_mw.sum())
             both += float(np.sum(np.minimum(f_ml, f_mw)))
+            tie_mw += int(np.sum((f_ml == 0.5) & (f_mw == 1.0)))
     return DecoderCell(
         d=int(d),
         p=float(p),
@@ -318,6 +336,7 @@ def simulate_decoders(
         mwpm_fail=mw if with_mwpm else float("nan"),
         both_fail=both if with_mwpm else float("nan"),
         wall_seconds=time.perf_counter() - t0,
+        ml_tie_mwpm_fail=tie_mw,
     )
 
 

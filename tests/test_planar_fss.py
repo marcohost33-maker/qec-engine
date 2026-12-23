@@ -1,0 +1,136 @@
+"""Registered d = 5..31 threshold analysis: plan pin, fits, averaging rule, gates."""
+
+from __future__ import annotations
+
+import copy
+import math
+
+import numpy as np
+import pytest
+
+from adaptiverg_qec import planar_fss as S
+from adaptiverg_qec.planar_ml import DecoderCell
+
+PC, NU = 0.1092, 1.527
+
+
+def _design(which: str = "ml"):
+    lo, hi = S.PLAN["window"][which]
+    ps = [q for q in S.PLAN["ps"] if lo <= q <= hi]
+    p = np.array([q for _ in S.PLAN["ds"] for q in ps])
+    d = np.array([float(x) for x in S.PLAN["ds"] for _ in ps])
+    n = np.array([S.PLAN["shots"][str(int(x))] for x in d])
+    return p, d, n
+
+
+def _truth(p, d, b=0.0, w=1.0, pc=PC):
+    x = (p - pc) * d ** (1 / NU)
+    return 0.23 + 1.45 * x + 1.2 * x**2 - 3 * x**3 + b * (d / 5.0) ** -w * (1 + 2 * x)
+
+
+def test_registered_plan_is_pinned() -> None:
+    """Pinned before the first shot; editing the plan after the run must turn this red."""
+    assert (
+        S.plan_fingerprint() == "b21b09985dbe0bb0da2f1f22f0c17b277996c7f2288faf471d2d575646e472a2"
+    )
+    edited = copy.deepcopy(S.PLAN)
+    edited["shots"]["31"] += 1
+    assert S.plan_fingerprint(edited) != S.plan_fingerprint()
+
+
+@pytest.mark.parametrize(
+    ("b", "w", "omega"), [(0.0, 1.0, None), (0.02, 1.0, 1.0), (-0.02, 2.0, 2.0)]
+)
+def test_noise_free_planted_parameters_are_recovered(b, w, omega) -> None:
+    p, d, n = _design()
+    y = _truth(p, d, b, w)
+    sig = np.sqrt(y * (1 - y) / n)
+    f = S.fit_scaling(p, d, y, sig, omega=omega)
+    assert f["reason"] is None and f["chi2"] < 1e-6
+    assert f["pc"] == pytest.approx(PC, abs=1e-6) and f["nu"] == pytest.approx(NU, abs=1e-3)
+    if omega is not None:  # negative control: the leading form cannot absorb the correction
+        lead = S.fit_scaling(p, d, y, sig)
+        assert abs(lead["pc"] - PC) > 5e-4 and lead["chi2_p_value"] < 1e-6
+
+
+def test_fit_refuses_data_without_threshold() -> None:
+    p, d, n = _design()
+    sig = np.full(p.size, 1e-3)
+    assert S.fit_scaling(p, d, np.full(p.size, 0.2), sig)["reason"] == "not_identifiable"
+    out = S.fit_scaling(p, d, _truth(p, d, pc=0.125), sig)  # threshold outside the window
+    assert out["reason"] == "at_parameter_bound" and math.isnan(out["pc"])
+    single = np.where(np.arange(p.size) == 60, 1e-5, 0.0)
+    assert S.fit_scaling(p, d, single, sig)["reason"] is not None
+    with pytest.raises(ValueError):
+        S.fit_scaling(p, d, single, 0 * sig)
+    with pytest.raises(ValueError):
+        S.fit_scaling(p, d, single, sig, omega=-1.0)
+
+
+def test_averaging_rule() -> None:
+    def fit(pc, chi2, n_par, dof, pv=0.5, reason=None):
+        return dict(pc=pc, nu=1.5, chi2=chi2, n_par=n_par, dof=dof, chi2_p_value=pv, reason=reason)
+
+    # equal AIC: B cuts 2 points (+4) but has a chi^2 smaller by 4
+    avg = S.average_models({"A": fit(0.10, 14.0, 6, 14), "B": fit(0.12, 10.0, 6, 12)}, 20, 0.01)
+    assert avg["weights"] == pytest.approx({"A": 0.5, "B": 0.5})
+    assert avg["pc"] == pytest.approx(0.11) and avg["pc_sys"] == pytest.approx(0.01)
+    # refused fits carry no weight; without any acceptable model there is no estimate
+    fits = {"A": fit(0.10, 14.0, 6, 14), "C": fit(math.nan, 0.0, 6, 14, reason="x")}
+    assert S.average_models(fits, 20, 0.01)["weights"] == {"A": 1.0}
+    assert S.average_models({"A": fit(0.10, 99.0, 6, 14, pv=1e-9)}, 20, 0.01) is None
+
+
+def test_average_covers_where_leading_order_fails() -> None:
+    """Small version of the calibration run (300 data sets per scenario before registration)."""
+    p, d, n = _design()
+    r = S.coverage_study(p, d, n, _truth(p, d, 0.01, 1.0), PC, n_outer=40, seed=3)
+    assert r["average"]["coverage"] >= 0.80  # 0.96 expected; P(<0.80) < 1e-3
+    assert r["leading_order"]["coverage"] == 0.0
+
+
+def _synthetic_report(monkeypatch) -> dict:
+    """Small registered plan with planted counts (MWPM = ML + extra failures)."""
+    plan = copy.deepcopy(S.PLAN)
+    plan["n_boot"] = 12
+    plan["models"] = [[None, 5], [None, 7], [1.0, 5]]
+    monkeypatch.setattr(S, "PLAN", plan)
+    rng, rows = np.random.default_rng(5), []
+    for d in plan["ds"]:
+        for p in plan["ps"]:
+            n = plan["shots"][str(d)]
+            ml = int(rng.binomial(n, _truth(np.array(p), float(d))))
+            mw = int(rng.binomial(n, _truth(np.array(p), float(d), pc=0.103)))
+            both = int(0.95 * ml)
+            rows.append(S._row(DecoderCell(d, p, n, float(ml), 0, float(mw), float(both), 0.0)))
+    return S._json_safe(
+        {
+            "plan": plan,
+            "plan_fingerprint": S.plan_fingerprint(plan),
+            "cells": rows,
+            "analysis": S._analyse(S._cells(rows), plan),
+        }
+    )
+
+
+def test_gates_pass_on_consistent_and_fail_on_edited_reports(monkeypatch) -> None:
+    monkeypatch.setattr(S, "_engines_agree", lambda: True)
+    rep = _synthetic_report(monkeypatch)
+    assert all(S.reanalyse(rep).values()), S.reanalyse(rep)
+    bad = copy.deepcopy(rep)
+    bad["analysis"]["ml"]["pc"] += 1e-3
+    assert S.reanalyse(bad)["P3_reproduces"] is False
+    bad = copy.deepcopy(rep)
+    bad["cells"][7]["ml_fail"] += 200.0
+    assert S.reanalyse(bad)["P3_reproduces"] is False
+    bad = copy.deepcopy(rep)
+    bad["cells"][7]["both_fail"] = bad["cells"][7]["ml_fail"] + 1.0
+    assert S.reanalyse(bad)["P2_counts_feasible"] is False
+    bad = copy.deepcopy(rep)
+    bad["plan"]["window"]["ml"] = [0.103, 0.118]
+    bad["plan_fingerprint"] = S.plan_fingerprint(bad["plan"])  # self-consistent edit
+    assert S.reanalyse(bad)["P1_registered_plan"] is False
+
+
+def test_engines_agree_sample_by_sample() -> None:
+    assert S._engines_agree()
