@@ -245,8 +245,8 @@ Evidenz: `results/qec-surface-mwpm.json` (`python -m adaptiverg_qec.surface_deco
   (p_th=1/2, exaktes ν_eff, Coverage über 100 Replikate) und gegen Daten mit bekannter Drift.
   **Konventions-Fix:** Stim-`DEPOLARIZE1(p)` hat X-Marginale 2p/3 und ist NICHT der
   Literaturkanal; neuer Kanal `phenomenological-bitflip` (basis-dualer Flip p + Messflip p).
-  Ergebnis d∈{5,7,9,11}, rounds=d, 50k Shots/Zelle: **p_th = 0.0291 ± 0.0003** (95 %-CI stat
-  [0.02891, 0.02935], keine signifikante Distanz-Drift) vs. MWPM-Literatur 2.9 %.
+  Ergebnis d∈{5,7,9,11}, rounds=d, 50k Shots/Zelle: **p_th = 0.0291 ± 0.0003** (95 %-Bootstrap-Perzentilintervall
+  [0.02891, 0.02935]: deckt nur Schussrauschen, nicht Modell-, Fenster- oder Distanzwahl; keine signifikante Distanz-Drift) vs. MWPM-Literatur 2.9 %.
   13 Gates F1–F7/S1–S6, Evidenz `results/qec-sweep-fss.json`.
   **Claim ceiling:** FSS-gestützte bounded simulation für genau diesen Kanal; kein L→∞-Beweis.
 

@@ -294,7 +294,7 @@ Zwei methodisch unabhängige Wege, beide additiv (keine neuen Kern-Dependencies)
    **Gemessen (`results/planar-ml-threshold.json`, d=5/7/9/11/13, p=0.095–0.125,
    200k/200k/100k/50k/25k Samples je Zelle, 0 Gleichstände):** ML-Collapse
    **`p_c = 0.1084 [0.1078, 0.1089]`, `nu = 1.55 [1.46, 1.65]`** (χ²/dof 1.30); die paarweisen
-   Crossings mit d=13 enthalten den Literaturwert in ihren 95 %-CIs (5–13: 0.1093 [0.1079, 0.1103],
+   Crossings mit d=13 enthalten den Literaturwert in ihren 95 %-Bootstrap-Perzentilintervallen (nur Schussrauschen, bedingt auf „Kreuzung gefunden"; 5–13: 0.1093 [0.1079, 0.1103],
    7–13: 0.1091 [0.1075, 0.1106], 9–13: 0.1101 [0.1077, 0.1122]). **Ehrlich:** der Collapse in
    führender Ordnung (ohne Korrektur-zum-Scaling-Term) liegt ~0.0008 unter `0.10919(7)` und
    schließt ihn knapp aus — bei d≤13 mit offenen Rändern erwartbar; `nu` trifft `1.53(4)`.
