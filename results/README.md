@@ -105,8 +105,23 @@ AGENTS.md verlangt Evidenz hier (keine Physik-/Status-Claims ohne Gate-Log).
   **Erzeugt mit dem float32-Kern:** Commit `2d8e326` (2026-12-04) stellte danach Flip-Tabelle
   und Zufallszahlen auf float64 um (der float32-Zug flippte seltene s·h=4-Plätze mit 2^-24 statt
   der wahren Wahrscheinlichkeit, z. B. 5.7-fach bei p=0.01). Die Wirkung im Fenster
-  p=0.095–0.125 auf `p_c` ist nicht gemessen; die Neuerzeugung mit dem float64-Kern ist offen
-  (Folge-Issue), dieses Artefakt bleibt als float32-Stand erhalten.
+  p=0.095–0.125 ist seit 2026-12-23 gemessen (nächster Eintrag): im Mittel < 0.1 Standardfehler.
+  Dieses Artefakt bleibt als float32-Stand erhalten.
+
+- `rbim-nishimori-fss-mc-float64.json` — gleiche Seeds/Parameter mit dem float64-Kern, dazu
+  Brackets für alle L (`--bracket-Ls 6 8 10 12`). **Nicht äquilibriert bei L=12** (Bracket
+  z = 3.07 bei p=0.095): Vergleichsstück zum float32-Stand und Negativkontrolle für
+  `equilibration_verdict`, nicht als `p_c`-Evidenz verwenden.
+
+- `rbim-nishimori-fss-mc-float64-long.json` — **aktuelle MC-Evidenz:** vierfacher Burn-in
+  (L=6: doppelt), alle L zertifiziert (|z| ≤ 1.2). Beide Läufe von Commit `645e6fa`, daher noch ohne
+  den Schlüssel `equilibration_verdict` (aus den Brackets berechenbar). ~60 min, 2 Kerne:
+
+  ```bash
+  python -m adaptiverg_qec.rbim_fss --Ls 6 8 10 12 --n-disorder 1000 --n-records 1000 --n-skip 2 \
+      --burn-in 6:4000 8:16000 10:32000 12:64000 --bracket-ps 0.095 0.110 \
+      --bracket-Ls 6 8 10 12 --n-boot 400 --json results/rbim-nishimori-fss-mc-float64-long.json
+  ```
 
 - `planar-ml-threshold.json` — **Issue #43, Weg 2 (exakt):** ML-Decoder des planaren
   Surface-Codes per Transfer-Matrix (exakte RBIM-Zustandssummen) gepaart gegen PyMatching-MWPM
@@ -117,7 +132,25 @@ AGENTS.md verlangt Evidenz hier (keine Physik-/Status-Claims ohne Gate-Log).
   python -m adaptiverg_qec.planar_ml --json results/planar-ml-threshold.json
   ```
 
-  In PR #76 nicht neu erzeugt (Zähler unverändert).
+  In PR #76 nicht neu erzeugt (Zähler unverändert). Der Collapse ist heute bitgleich
+  reproduzierbar; einzelne Crossing-CIs weichen um ~1e-5 ab (Nullbehandlung seit #76).
+
+- `planar-fss-d31.json` — **registrierte Schwellenanalyse d=5–31** (81 Zellen, 24.75 Mio.
+  gepaarte Samples, Gates P1–P7, Commit `6ca51c4`). Braucht `[surface]`, ~95 min auf 3 Kernen.
+  Die CI rechnet Fits, Intervalle und Gates aus den committeten Zählern neu:
+
+  ```bash
+  python -m adaptiverg_qec.planar_fss --workers 3 --json results/planar-fss-d31.json
+  python -m adaptiverg_qec.planar_fss --reanalyse results/planar-fss-d31.json --json results/planar-fss-d31-ci.json
+  ```
+
+- `planar-fss-d31-robustness.json` — Post-hoc-Prüfung dazu (nicht registriert, ändert keine
+  Hauptzahl): sieben Analysevarianten und Abdeckung am Arbeitspunkt (1000 Datensätze je ω):
+
+  ```bash
+  python -m adaptiverg_qec.planar_fss --robustness results/planar-fss-d31.json --workers 3 \
+      --json results/planar-fss-d31-robustness.json
+  ```
 
 - `qec-fss-distance-bins.json` — **Adjudikation der Threshold-CIs (Gates B1–B6):**
   Distanz-Bins (`d >= d_min`), gepaarter Bootstrap-Trend, Leave-one-distance-out-Jackknife und

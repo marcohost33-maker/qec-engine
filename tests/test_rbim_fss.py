@@ -640,3 +640,15 @@ def test_short_burn_in_artefact_is_flagged_as_not_equilibrated() -> None:
     rep = json.loads((res / "rbim-nishimori-fss-mc-float64.json").read_text(encoding="utf-8"))
     v = F.equilibration_verdict(rep["equilibration_brackets"])
     assert v["6"]["certified"] and v["8"]["certified"] and not v["12"]["certified"]
+
+
+def test_committed_long_burn_in_artefact_is_certified() -> None:
+    import json
+    from pathlib import Path
+
+    f = Path(__file__).resolve().parents[1] / "results" / "rbim-nishimori-fss-mc-float64-long.json"
+    rep = json.loads(f.read_text(encoding="utf-8"), parse_constant=lambda c: pytest.fail(c))
+    v = F.equilibration_verdict(rep["equilibration_brackets"])
+    assert set(v) == {"6", "8", "10", "12"} and all(r["certified"] for r in v.values())
+    assert rep["nishimori_oracles"]["all_pass_4sigma"] is True
+    assert round(rep["collapse"]["xi_over_l"]["all_L"]["pc"], 4) == 0.1095
