@@ -537,6 +537,65 @@ def reanalyse(report: dict, *, replay_shots: int = 0) -> dict[str, bool]:
     return gates
 
 
+# ---------------------------------------------------------------------------
+# Post-hoc robustness (NOT part of the registered analysis; changes no headline number)
+# ---------------------------------------------------------------------------
+_VARIANTS: tuple[tuple[str, dict, tuple[int, ...] | None], ...] = (
+    ("quadratic", {"poly_deg": 2}, None),
+    ("quartic", {"poly_deg": 4}, None),
+    ("full p window", {"window": {"ml": [0.094, 0.118], "mwpm": [0.094, 0.118]}}, None),
+    ("inner p window", {"window": {"ml": [0.103, 0.115], "mwpm": [0.097, 0.109]}}, None),
+    ("d = 5, 9, 13, 21, 31", {}, (5, 9, 13, 21, 31)),
+    ("d = 7, 11, 17, 25", {}, (7, 11, 17, 25)),
+    ("d >= 11", {}, (11, 13, 17, 21, 25, 31)),
+)
+
+
+def _variant_job(a: tuple) -> dict:
+    cells, which, (name, change, ds), plan = a
+    plan = {**plan, **change, "n_boot": 100}
+    if ds is not None:
+        cells = [c for c in cells if c.d in ds]
+        plan["models"] = [[w, min(ds)] for w in (None, 0.7, 1.0, 1.5, 2.0, 3.0)]
+    r = analyse_threshold(cells, which=which, plan=plan, seed=3)
+    return {"decoder": which, "variant": name, **{k: r.get(k) for k in _HEADLINE}}
+
+
+def robustness(report: dict, *, n_outer: int = 1000, workers: int = 1) -> dict:
+    """Analysis variants on the stored counts + coverage at the fitted working point.
+
+    The coverage truth is the fitted ``M1(w)`` surface itself, for each registered ``w``: it
+    answers how often ``p_c +- 1.96 total`` would contain the truth if that model were right.
+    """
+    cells, plan = _cells(report["cells"]), report["plan"]
+    jobs = [(cells, w, v, plan) for w in ("ml", "mwpm") for v in _VARIANTS]
+    with ProcessPoolExecutor(workers) as ex:
+        variants = list(ex.map(_variant_job, jobs))
+    coverage = []
+    for which in ("ml", "mwpm"):
+        lo, hi = plan["window"][which]
+        use = [c for c in cells if lo - 1e-12 <= c.p <= hi + 1e-12]
+        p, d = np.array([c.p for c in use]), np.array([float(c.d) for c in use])
+        n = np.array([c.shots for c in use])
+        k = np.array([c.ml_fail if which == "ml" else c.mwpm_fail for c in use])
+        sig = np.array([_jeffreys_se(kk, nn) for kk, nn in zip(k, n, strict=True)])
+        for w in (0.7, 1.0, 1.5, 2.0, 3.0):
+            f = fit_scaling(p, d, k / n, sig, omega=w)
+            r = coverage_study(
+                p, d, n, f["fitted"], f["pc"], plan=plan, n_outer=n_outer, seed=77_000,
+                workers=workers,
+            )  # fmt: skip
+            coverage.append({"decoder": which, "true_omega": w, "true_pc": f["pc"], **r})
+    return {
+        "tool": "adaptiverg_qec.planar_fss --robustness",
+        "status": "post-hoc check, not registered; changes no headline number",
+        "plan_fingerprint": report["plan_fingerprint"],
+        "environment": _environment(),
+        "variants": variants,
+        "coverage_nominal_0.95": coverage,
+    }
+
+
 _HEADLINE = ("status", "pc", "pc_ci_stat", "pc_err_total", "nu", "nu_ci_stat", "nu_err_total")
 
 
@@ -561,8 +620,14 @@ def _main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument(
         "--reanalyse", type=Path, help="recompute rows, fits and gates of a stored report"
     )
+    ap.add_argument("--robustness", type=Path, help="post-hoc variants + coverage of a report")
     raw = list(argv) if argv is not None else sys.argv[1:]
     a = ap.parse_args(raw)
+    if a.robustness is not None:
+        rep = json.loads(a.robustness.read_text(encoding="utf-8"))
+        out = _json_safe(robustness(rep, workers=a.workers))
+        a.json.write_text(json.dumps(out, indent=1, allow_nan=False) + "\n", encoding="utf-8")
+        return 0
     if a.reanalyse is None:
         t0 = time.perf_counter()
         report = run_plan(workers=a.workers)

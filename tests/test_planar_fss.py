@@ -134,3 +134,22 @@ def test_gates_pass_on_consistent_and_fail_on_edited_reports(monkeypatch) -> Non
 
 def test_engines_agree_sample_by_sample() -> None:
     assert S._engines_agree()
+
+
+def test_committed_report_supports_the_published_numbers() -> None:
+    """README/ROADMAP quote these numbers; an exchanged artefact must turn this red."""
+    import json
+    from pathlib import Path
+
+    res = Path(__file__).resolve().parents[1] / "results"
+    rep = json.loads((res / "planar-fss-d31.json").read_text(encoding="utf-8"))
+    assert rep["plan_fingerprint"] == S.plan_fingerprint() and all(rep["gates"].values())
+    ml, mw = rep["analysis"]["ml"], rep["analysis"]["mwpm"]
+    assert (round(ml["pc"], 5), round(ml["pc_err_total"], 5)) == (0.10929, 0.00018)
+    assert (round(mw["pc"], 5), round(mw["pc_err_total"], 5)) == (0.10288, 0.00011)
+    lead = ml["models"]["M0(d>=5)"]
+    assert lead["chi2_p_value"] < 0.01  # leading order is rejected by the data
+    rob = json.loads((res / "planar-fss-d31-robustness.json").read_text(encoding="utf-8"))
+    assert rob["plan_fingerprint"] == rep["plan_fingerprint"]
+    v = [r["pc"] for r in rob["variants"] if r["decoder"] == "ml"]
+    assert len(v) == 7 and max(abs(x - ml["pc"]) for x in v) < 2 * ml["pc_err_total"]
