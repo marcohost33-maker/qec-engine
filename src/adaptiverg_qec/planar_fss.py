@@ -531,14 +531,11 @@ def reanalyse(report: dict, *, replay_shots: int = 0) -> dict[str, bool]:
     except ValueError:
         return {**gates, "P2_counts_feasible": False}
     fresh = _json_safe({"cells": [_row(c) for c in cells], "analysis": _analyse(cells, plan)})
-    # Percentiles of refits move at the optimizer tolerance across BLAS builds.
+    # EVERY derived field is compared. Fits move at the optimizer tolerance across BLAS
+    # kernels: at most 1e-5 relative over four OpenBLAS core types (2026-12-26).
     gates["P3_reproduces"] = (
         _max_rel_diff(fresh["cells"], report["cells"]) <= 1e-12
-        and _max_rel_diff(
-            {w: _headline(a) for w, a in fresh["analysis"].items()},
-            {w: _headline(a) for w, a in report["analysis"].items()},
-        )
-        <= 1e-3
+        and _max_rel_diff(fresh["analysis"], report["analysis"]) <= 1e-4
     )
     ml, mw = fresh["analysis"]["ml"], fresh["analysis"]["mwpm"]
     both = ml["status"] == mw["status"] == "estimated"
@@ -611,10 +608,6 @@ def robustness(report: dict, *, n_outer: int = 1000, workers: int = 1) -> dict:
 _HEADLINE = ("status", "pc", "pc_ci_stat", "pc_err_total", "nu", "nu_ci_stat", "nu_err_total")
 
 
-def _headline(a: dict) -> dict:
-    return {k: a.get(k) for k in _HEADLINE}
-
-
 def _engines_agree() -> bool:
     kw = dict(shots=2000, base_seed=7, with_mwpm=False)
     return all(
@@ -627,14 +620,27 @@ def _engines_agree() -> bool:
 
 def _main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--json", type=Path, default=Path("results/planar-fss-d31.json"))
-    ap.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     ap.add_argument(
+        "--json",
+        type=Path,
+        help="output; default results/planar-fss-d31.json, or REPORT-ci.json / "
+        "REPORT-robustness.json next to a stored REPORT",
+    )
+    ap.add_argument("--workers", type=int, default=os.cpu_count() or 1)
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument(
         "--reanalyse", type=Path, help="recompute rows, fits and gates of a stored report"
     )
-    ap.add_argument("--robustness", type=Path, help="post-hoc variants + coverage of a report")
+    mode.add_argument("--robustness", type=Path, help="post-hoc variants + coverage of a report")
     raw = list(argv) if argv is not None else sys.argv[1:]
     a = ap.parse_args(raw)
+    source = a.reanalyse or a.robustness
+    if a.json is None:
+        a.json = Path("results/planar-fss-d31.json")
+        if source is not None:
+            a.json = source.with_name(f"{source.stem}-{'ci' if a.reanalyse else 'robustness'}.json")
+    if source is not None and a.json.resolve() == source.resolve():
+        ap.error(f"--json would overwrite the source report {source}")
     if a.robustness is not None:
         rep = json.loads(a.robustness.read_text(encoding="utf-8"))
         out = _json_safe(robustness(rep, workers=a.workers))

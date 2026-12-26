@@ -156,6 +156,57 @@ def test_data_without_threshold_is_undetermined(slope: float) -> None:
     assert "refits_refused" in reasons  # not only the point-fit gates
 
 
+def test_reproduction_gate_compares_every_derived_field(monkeypatch) -> None:
+    """Codex P2 (PR #81): only headline fields were compared, so an edited error budget or an
+    edited model-rejection p-value passed."""
+    monkeypatch.setattr(S, "_engines_agree", lambda: True)
+    rep = _synthetic_report(monkeypatch)
+    seen = 0
+
+    def leaves(node, path=()):
+        items = node.items() if isinstance(node, dict) else enumerate(node)
+        for k, v in items:
+            if isinstance(v, (dict, list)):
+                yield from leaves(v, (*path, k))
+            else:
+                yield (*path, k), v
+
+    fresh = copy.deepcopy(rep["analysis"])
+    monkeypatch.setattr(S, "_analyse", lambda *_: fresh)  # deterministic; avoids refitting
+    assert S.reanalyse(rep)["P3_reproduces"] is True
+    for path, v in list(leaves(rep["analysis"])):
+        bad = copy.deepcopy(rep)
+        node = bad["analysis"]
+        for k in path[:-1]:
+            node = node[k]
+        numeric = isinstance(v, (int, float)) and not isinstance(v, bool)
+        node[path[-1]] = v * 1.001 + 1e-3 if numeric else "edited"
+        assert S.reanalyse(bad)["P3_reproduces"] is False, path
+        seen += 1
+    assert seen > 100
+
+
+@pytest.mark.parametrize("mode", ["--reanalyse", "--robustness"])
+def test_cli_never_overwrites_its_source_report(mode, monkeypatch, tmp_path) -> None:
+    """Codex P1 (PR #81): the default output path was the report itself."""
+    import json
+
+    monkeypatch.setattr(S, "_engines_agree", lambda: True)
+    monkeypatch.setattr(S, "robustness", lambda rep, **_: {"ok": True})
+    (tmp_path / "results").mkdir()
+    src = tmp_path / "results" / "planar-fss-d31.json"
+    src.write_text(json.dumps(_synthetic_report(monkeypatch)), encoding="utf-8")
+    before = src.read_bytes()
+    monkeypatch.chdir(tmp_path)
+    assert S._main([mode, "results/planar-fss-d31.json"]) == 0
+    assert src.read_bytes() == before
+    suffix = "ci" if mode == "--reanalyse" else "robustness"
+    assert (tmp_path / "results" / f"planar-fss-d31-{suffix}.json").is_file()
+    with pytest.raises(SystemExit) as e:  # same file, spelled differently
+        S._main([mode, str(src), "--json", "results/../results/planar-fss-d31.json"])
+    assert e.value.code == 2 and src.read_bytes() == before
+
+
 def test_each_gate_can_fail(monkeypatch) -> None:
     """P1 (grid), P4-P7: every gate has an input that turns exactly this kind of claim red."""
     monkeypatch.setattr(S, "_engines_agree", lambda: True)
