@@ -97,6 +97,7 @@ __all__ = [
     "crossing_point",
     "fit_collapse",
     "worst_case_ci",
+    "interval_exists",
     "summarize_crossing",
     "summarize_collapse",
     "bootstrap_crossings",
@@ -818,6 +819,11 @@ def worst_case_ci(b: np.ndarray) -> tuple[float, float]:
     return (lo if math.isfinite(lo) else math.nan, hi if math.isfinite(hi) else math.nan)
 
 
+def interval_exists(b: np.ndarray) -> bool:
+    """Is the unconditional interval :func:`worst_case_ci` finite at both ends?"""
+    return all(math.isfinite(x) for x in worst_case_ci(b))
+
+
 def summarize_crossing(point: float, boots: Sequence[float]) -> dict[str, float]:
     """Crossing + conditional percentile CI + worst-case CI + share of failed replicates."""
     b = np.asarray(boots, dtype=np.float64)
@@ -851,6 +857,9 @@ def summarize_collapse(
     ``supported(y)`` is an optional data-support gate applied to the point data and to every
     replicate. An undetermined point fit has no warm start and no CI: every replicate counts
     as failed (no zero-width CI from identical, information-free replicates).
+    A determined point fit whose refits are refused so often (more than about 2.5 %) that no
+    finite unconditional 95 % interval exists is undetermined as well ("refits_refused"): on
+    data without any threshold the point fit alone still lands inside the box now and then.
     ``*_ci_lo/hi`` are percentiles over the ACCEPTED replicates (conditional);
     ``*_ci_worst_lo/hi`` count refusals at the unfavourable end (:func:`worst_case_ci`).
     """
@@ -876,6 +885,10 @@ def summarize_collapse(
                 pcs[i], nus[i] = f.pc, f.nu
         if why is not None:
             refused[why] = refused.get(why, 0) + 1
+    n_ok = int(np.isfinite(pcs).sum())
+    if determined and not (interval_exists(pcs) and interval_exists(nus)):
+        determined, reason = False, "refits_refused"
+        pcs, nus = np.full(n_boot, np.nan), np.full(n_boot, np.nan)
     pc_lo, pc_hi, pc_se = _percentiles(pcs)
     nu_lo, nu_hi, nu_se = _percentiles(nus)
     pc_wlo, pc_whi = worst_case_ci(pcs)
@@ -900,7 +913,7 @@ def summarize_collapse(
         "chi2_dof": fit.chi2_dof,
         "n_points": fit.n_points,
         "poly_deg": deg,
-        "n_boot_ok": int(np.isfinite(pcs).sum()),
+        "n_boot_ok": n_ok,
         "n_boot": n_boot,
         "boot_refused": refused,
     }

@@ -58,7 +58,8 @@ def test_stabiliser_and_logical_action_at_large_distance() -> None:
 def test_lost_orthogonality_raises_instead_of_deciding(monkeypatch) -> None:
     code = M.planar_code(3)
     E = np.zeros((1, code.n), dtype=np.uint8)
-    for r, defect in ((0.5, 1e-6), (float("nan"), 0.0), (0.5, float("nan"))):
+    bad = ((0.5, 1e-6), (float("nan"), 0.0), (0.5, float("nan")), (1.8e16, 0.0), (-1.001, 0.0))
+    for r, defect in bad:
         monkeypatch.setattr(
             F, "domain_wall_ratio", lambda *a, r=r, q=defect: (np.array([r]), np.array([q]))
         )
@@ -66,6 +67,15 @@ def test_lost_orthogonality_raises_instead_of_deciding(monkeypatch) -> None:
             F.ml_decode_fails_fermion(code, E, 0.1)
     monkeypatch.setattr(F, "domain_wall_ratio", lambda *a: (np.array([0.0]), np.array([0.0])))
     assert F.ml_decode_fails_fermion(code, E, 0.1).tolist() == [0.5]
+
+
+def test_unphysical_ratio_is_never_a_verdict() -> None:
+    """Real input whose orthogonality defect is small (2e-10) although r = -1.8e16."""
+    code = M.planar_code(3)
+    E = np.zeros((1, code.n), dtype=np.uint8)
+    E[0, 6] = 1
+    with pytest.raises((RuntimeError, np.linalg.LinAlgError)):  # exactly singular on some BLAS
+        F.ml_decode_fails_fermion(code, E, 1.1736798862650745e-10)
 
 
 def test_invalid_input_is_rejected() -> None:

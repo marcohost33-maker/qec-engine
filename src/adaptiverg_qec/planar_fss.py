@@ -69,6 +69,7 @@ from .rbim_fss import (
     _json_safe,
     _percentiles,
     _require_n_boot,
+    interval_exists,
     worst_case_ci,
 )
 
@@ -296,6 +297,15 @@ def analyse_threshold(
     pc_se, nu_se = _percentiles(pc_b)[2], _percentiles(nu_b)[2]
     for m in fits:
         fits[m]["weight"] = w.get(m, 0.0)
+    if not (interval_exists(pc_b) and interval_exists(nu_b)):
+        # A replicate counts only if every averaged model accepts it. Without a finite
+        # unconditional interval the spread of the accepted rest is no error estimate.
+        return {
+            **out,
+            "status": "undetermined",
+            "undetermined_reason": "refits_refused",
+            "n_boot_ok": int(np.isfinite(pc_b).sum()),
+        }
     return {
         **out,
         "status": "estimated",
@@ -356,7 +366,8 @@ def coverage_study(
     average and, for contrast, the leading-order fit on all distances with its statistical
     error only. Performance: coverage (a refusal counts as NOT covering), bias, refusals,
     with Monte Carlo standard errors. The statistical error is linearised here (no inner
-    bootstrap); ``analyse_threshold`` uses the bootstrap.
+    bootstrap); ``analyse_threshold`` uses the bootstrap and also refuses when too many
+    refits are refused, which this study cannot see.
     """
     plan = PLAN if plan is None else plan
     n = np.asarray(shots, dtype=np.int64)
@@ -501,11 +512,12 @@ def reanalyse(report: dict, *, replay_shots: int = 0) -> dict[str, bool]:
     cells = _cells(report["cells"])
     plan = report["plan"]
     grid = [(d, p, plan["shots"][str(d)]) for d in plan["ds"] for p in plan["ps"]]
+    if [(c.d, c.p, c.shots) for c in cells] != grid:
+        return {"P1_registered_plan": False}  # wrong grid: nothing further is comparable
     gates = {
-        "P1_registered_plan": (
-            plan_fingerprint(plan) == report["plan_fingerprint"] == plan_fingerprint()
-            and [(c.d, c.p, c.shots) for c in cells] == grid
-        )
+        "P1_registered_plan": plan_fingerprint(plan)
+        == report["plan_fingerprint"]
+        == plan_fingerprint()
     }
     try:
         for c in cells:

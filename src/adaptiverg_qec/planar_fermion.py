@@ -108,14 +108,17 @@ _MAX_DEFECT = 1e-9
 def ml_decode_fails_fermion(code: PlanarCode, errors: np.ndarray, p: float) -> np.ndarray:
     """Per-sample ML failure weight in {0, 1/2, 1}; same contract as ``ml_decode_fails``.
 
-    A sample whose orthogonality defect exceeds ``_MAX_DEFECT`` raises instead of returning a
-    verdict: the sign of ``r`` is certified only while the rounding error is far below the
-    tie tolerance.
+    Two necessary conditions are checked and raise instead of returning a verdict: the
+    orthogonality defect of the recursion (``_MAX_DEFECT``) and ``|r| <= 1``, which catches an
+    ill-conditioned final solve that the defect cannot see (seen for p < 1e-9, e.g.
+    r = -1.8e16 at d = 3).
+    They are no error bound for ``r``: against the state vector the error is ~1e-15 around
+    p = 0.1 but was measured up to 1e-6 at p = 1e-3 (d = 9), i.e. above the tie tolerance.
     """
     r, defect = domain_wall_ratio(code, errors, p)
-    if not (np.all(np.isfinite(r)) and np.all(defect <= _MAX_DEFECT)):
+    if not (np.all(np.abs(r) <= 1.0 + _TIE_TOL) and np.all(defect <= _MAX_DEFECT)):
         raise RuntimeError(
-            f"free-fermion recursion lost orthogonality (defect {np.max(defect):.1e}, "
-            f"d={code.d}, p={p})"
+            f"free-fermion result rejected: orthogonality defect {np.max(defect):.1e}, "
+            f"max |r| {np.max(np.abs(r)):.3g} (d={code.d}, p={p})"
         )
     return np.where(r < -_TIE_TOL, 1.0, np.where(r > _TIE_TOL, 0.0, 0.5))

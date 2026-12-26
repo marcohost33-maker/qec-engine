@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import math
 
 import numpy as np
@@ -130,6 +131,92 @@ def test_gates_pass_on_consistent_and_fail_on_edited_reports(monkeypatch) -> Non
     bad["plan"]["window"]["ml"] = [0.103, 0.118]
     bad["plan_fingerprint"] = S.plan_fingerprint(bad["plan"])  # self-consistent edit
     assert S.reanalyse(bad)["P1_registered_plan"] is False
+
+
+@pytest.mark.parametrize("slope", [0.0, 2.0])
+def test_data_without_threshold_is_undetermined(slope: float) -> None:
+    """PR #81 review: a failure rate that does not depend on d has no crossing. Before the
+    fix ``slope = 0`` gave p_c = 0.104 +- 0.003 although most refits were refused."""
+    plan = copy.deepcopy(S.PLAN)
+    plan["n_boot"], plan["models"] = 40, [[None, 5], [None, 9], [1.0, 5]]
+    reasons = []
+    for seed in range(5):
+        rng = np.random.default_rng([seed, 1])
+        cells = [
+            DecoderCell(
+                d, p, n, float(rng.binomial(n, 0.3 + slope * (p - 0.109))), 0, 1.0, 0.0, 0.0
+            )
+            for d in plan["ds"]
+            for p in plan["ps"]
+            for n in [plan["shots"][str(d)]]
+        ]
+        r = S.analyse_threshold(cells, which="ml", plan=plan, seed=seed)
+        assert r["status"] == "undetermined" and "pc" not in r and "pc_err_total" not in r
+        reasons.append(r["undetermined_reason"])
+    assert "refits_refused" in reasons  # not only the point-fit gates
+
+
+def test_each_gate_can_fail(monkeypatch) -> None:
+    """P1 (grid), P4-P7: every gate has an input that turns exactly this kind of claim red."""
+    monkeypatch.setattr(S, "_engines_agree", lambda: True)
+    rep = _synthetic_report(monkeypatch)
+
+    def gates(change=lambda r: None, analysis=None):
+        r = copy.deepcopy(rep)
+        change(r)
+        with monkeypatch.context() as m:
+            if analysis is not None:
+                fresh = copy.deepcopy(rep["analysis"])
+                analysis(fresh)
+                m.setattr(S, "_analyse", lambda *_: fresh)
+            return S.reanalyse(r)
+
+    assert all(gates().values())
+
+    def fewer_shots(r):  # fingerprint untouched, count table still feasible
+        r["cells"][0]["shots"] -= 1
+
+    assert gates(fewer_shots)["P1_registered_plan"] is False
+    assert gates(lambda r: r["cells"].pop())["P1_registered_plan"] is False
+
+    def tie_one_cell(r):  # both decoders fail on exactly the same samples
+        c = r["cells"][3]
+        c["mwpm_fail"] = c["both_fail"] = c["ml_fail"]
+
+    assert gates(tie_one_cell)["P4_ml_beats_mwpm"] is False
+
+    def far(a):
+        a["ml"]["minus_literature_over_error"] = -3.1
+
+    g = gates(analysis=far)
+    assert g["P5_ml_literature"] is False and g["P6_mwpm_below_ml"] is True
+
+    def close(a):  # MWPM below ML, but by less than three of its errors
+        a["mwpm"]["pc"] = a["ml"]["pc"] - 2.9 * a["mwpm"]["pc_err_total"]
+
+    g = gates(analysis=close)
+    assert g["P6_mwpm_below_ml"] is False and g["P5_ml_literature"] is True
+
+    def no_threshold(a):
+        a["ml"] = {"status": "undetermined", "undetermined_reason": "refits_refused"}
+
+    g = gates(analysis=no_threshold)
+    assert g["P3_reproduces"] is g["P5_ml_literature"] is g["P6_mwpm_below_ml"] is False
+
+    monkeypatch.setattr(S, "_engines_agree", lambda: False)
+    assert gates()["P7_engines_agree"] is False
+
+
+def test_engine_comparison_notices_one_deviating_sample(monkeypatch) -> None:
+    real = S.simulate_decoders
+
+    def off_by_one(d, p, *, engine, **kw):
+        c = real(d, p, engine=engine, **kw)
+        extra = float(engine == "fermion" and (d, p) == (9, 0.109))
+        return dataclasses.replace(c, ml_fail=c.ml_fail + extra)
+
+    monkeypatch.setattr(S, "simulate_decoders", off_by_one)
+    assert S._engines_agree() is False
 
 
 def test_engines_agree_sample_by_sample() -> None:

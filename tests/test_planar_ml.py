@@ -206,12 +206,39 @@ def test_unsupported_bootstrap_replicates_do_not_count(monkeypatch) -> None:
     hits = {(5, 0.030), (7, 0.030)}
     cells = [_cell(d, p, 1000, float((d, p) in hits)) for d in (5, 7, 9) for p in _LOW_P]
     c = M.threshold_analysis(cells, which="ml", n_boot=400, seed=3)["collapse"]
-    assert c["status"] == "estimated"
+    assert (c["status"], c["undetermined_reason"]) == ("undetermined", "refits_refused")
     refused = c["boot_refused"]["insufficient_support"]
     assert refused + c["n_boot_ok"] == c["n_boot"] == 400
     q = 1.0 - (1.0 - 0.999**1000) ** 2  # exact P(at least one of the two cells draws 0)
     assert abs(refused / 400 - q) < 4 * math.sqrt(q * (1 - q) / 400)
-    assert math.isnan(c["pc_ci_worst_lo"])  # 60 % refusals: no unconditional interval
+    # 60 % refusals: no unconditional interval, hence no threshold and no conditional interval
+    assert all(math.isnan(c[k]) for k in ("pc", "nu", "pc_ci_lo", "pc_boot_se", "pc_ci_worst_lo"))
+
+
+def test_two_events_never_locate_a_threshold() -> None:
+    """All 105 pairs of cells with one failure each pass the support gate of the point fit."""
+    grid = [(d, p) for d in (5, 7, 9) for p in _LOW_P]
+    for i, a in enumerate(grid):
+        for b in grid[i + 1 :]:
+            cells = [_cell(d, p, 1000, float((d, p) in (a, b))) for d, p in grid]
+            c = M.threshold_analysis(cells, which="ml", n_boot=10, seed=1)["collapse"]
+            assert c["status"] == "undetermined" and math.isnan(c["pc"]), (a, b)
+
+
+def test_flat_rate_has_no_threshold_but_a_planted_one_survives() -> None:
+    """PR #81 review: point fits on a flat rate land inside the box now and then."""
+    ps, n, inside = (0.095, 0.100, 0.105, 0.110, 0.115, 0.120), 50_000, 0
+    for seed in range(12):
+        rng = np.random.default_rng([seed, n])
+        flat = [_cell(d, p, n, float(rng.binomial(n, 0.3))) for d in (5, 7, 9, 11) for p in ps]
+        c = M.threshold_analysis(flat, which="ml", n_boot=40, seed=seed)["collapse"]
+        assert c["status"] == "undetermined" and math.isnan(c["pc"])
+        inside += c["undetermined_reason"] == "refits_refused"
+        x = {(d, p): 0.25 + 1.4 * (p - 0.109) * d ** (1 / 1.5) for d in (5, 7, 9, 11) for p in ps}
+        real = [_cell(d, p, n, float(rng.binomial(n, q))) for (d, p), q in x.items()]
+        c = M.threshold_analysis(real, which="ml", n_boot=40, seed=seed)["collapse"]
+        assert c["status"] == "estimated" and abs(c["pc"] - 0.109) < 0.003
+    assert inside > 0  # the refit criterion was needed, not only the point-fit gates
 
 
 # --- Issue #78: grid, n_boot and tie contracts ------------------------------------------------

@@ -575,12 +575,26 @@ def test_refused_replicates_are_counted_by_reason() -> None:
     r = F.summarize_collapse(
         P, LL, Y, np.full(28, 0.02), np.array([Y, flat, bad, edge]), pc0=0.11, nu0=1.5, deg=3
     )
-    assert r["status"] == "estimated" and r["n_boot_ok"] == 1 and r["n_boot"] == 4
+    assert r["n_boot_ok"] == 1 and r["n_boot"] == 4
+    # three of four refits refused: no unconditional interval, hence no threshold
+    assert (r["status"], r["undetermined_reason"]) == ("undetermined", "refits_refused")
     assert r["boot_refused"] == {
         "not_identifiable": 1,
         "non_finite_observable": 1,
         "at_parameter_bound": 1,
     }
+
+
+@pytest.mark.parametrize(("n_refused", "status"), [(2, "estimated"), (10, "undetermined")])
+def test_refusal_share_decides_at_the_interval_level(n_refused: int, status: str) -> None:
+    """2.5 % per side is what a 95 % interval can lose: 1 % refused refits pass, 5 % do not."""
+    rng, Y = np.random.default_rng(0), 1.3 + 0.4 * _G_ID
+    Yb = Y + rng.normal(0, 0.002, (200, Y.size))
+    Yb[:n_refused] = 1.3
+    r = F.summarize_collapse(_PS_ID, _LS_ID, Y, np.full(28, 0.002), Yb, pc0=0.11, nu0=1.5, deg=3)
+    assert r["status"] == status and r["n_boot_ok"] == 200 - n_refused
+    keys = ("pc", "nu", "pc_ci_lo", "pc_boot_se", "nu_ci_hi", "pc_ci_worst_lo", "nu_ci_worst_hi")
+    assert {math.isfinite(r[k]) for k in keys} == {status == "estimated"}
 
 
 @pytest.mark.parametrize("n_boot", [0, 9, -1, True, 20.0, "40"])

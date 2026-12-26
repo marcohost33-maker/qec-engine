@@ -333,13 +333,23 @@ Zwei methodisch unabhängige Wege, beide additiv (keine neuen Kern-Dependencies)
    (0/15). Die Randprüfung allein ließ 2/15 durch. Positivkontrolle: der committete Collapse
    wird mit 400/400 Refits bitgleich reproduziert. Relativierung: der alte Rangtest war bei
    entartetem Polynomblock zu streng, nicht zu lasch.
+   **[KORREKTUR 2026-12-26, Review zu PR #81]** Das reichte nicht: Bei Raten OHNE Abhängigkeit von d
+   landete der Punktfit gelegentlich im Fenster, und `planar_fss.analyse_threshold` meldete
+   eine Schwelle (flach 10/12, nur p-abhängig 12/12 Datensätze), obwohl fast alle Refits verweigert
+   waren. Beide Schätzer verlangen jetzt ein endliches unbedingtes 95-%-Intervall, d. h. höchstens
+   ~2.5 % verweigerte Refits (`refits_refused`). Danach 0/1380 falsche Schwellen (flach, nur
+   p-, nur d-abhängig). Preis: `planar_ml` verweigert echte Daten bei 1000 Schuss je Zelle in 30/40
+   Fällen, bei 5000 und 50000 in 0/40; `planar_fss` bei 5000 in 2/8, ab 20000 in 0/8.
+   Registriertes Ergebnis unverändert (400/400 Refits je Modell).
 2. **Exakte Statistik (#78).** Gepaarte Differenz mit exakter Varianz auch bei Gleichständen
    (multinomial), Ausfälle nach Grund gezählt, unbedingte Worst-Case-Intervalle, Standardfehler
    von `U4`/`xi/L` je Zelle, Bracket für alle L, `n_boot`- und Duplikat-Prüfung.
    Kleinbefund: einzelne committete Crossing-CIs in `planar-ml-threshold.json` weichen vom
    heutigen Code um ~1e-5 ab, weil #76 die Nullbehandlung nach der Erzeugung änderte.
 3. **Exakter ML-Decoder in Polynomialzeit (`planar_fermion.py`).** Freie Fermionen statt `2^(d-1)`
-   Zustände; Orthogonalitätsdefekt als Zertifikat je Sample (Abbruch > 1e-9). Alle 35 Zellen der
+   Zustände; Orthogonalitätsdefekt je Sample (Abbruch > 1e-9), seit 2026-12-26 auch Abbruch bei `|r| > 1`
+   (kam nur für p < 1e-9 vor). Beides sind notwendige Bedingungen, keine Fehlerschranke: bei
+   p = 1e-3, d = 9 wurden Fehler in r bis 1e-6 gemessen, um p = 0.1 dagegen ~1e-15. Alle 35 Zellen der
    alten Tabelle mit identischen Zählern reproduziert, gegen 50-stellige Arithmetik ~2e-16.
 4. **Registrierter Lauf d=5–31 (`planar_fss.py`).** Plan, Modelle und Mittelungsregel per
    Fingerprint fixiert und vor der Datennahme an künstlichen Daten kalibriert. Ergebnis, Gates

@@ -115,7 +115,9 @@ AGENTS.md verlangt Evidenz hier (keine Physik-/Status-Claims ohne Gate-Log).
 
 - `rbim-nishimori-fss-mc-float64-long.json` — **aktuelle MC-Evidenz:** vierfacher Burn-in
   (L=6: doppelt), alle L zertifiziert (|z| ≤ 1.2). Beide Läufe von Commit `645e6fa`, daher noch ohne
-  den Schlüssel `equilibration_verdict` (aus den Brackets berechenbar). ~60 min, 2 Kerne:
+  den Schlüssel `equilibration_verdict` (aus den Brackets berechenbar). Der Nebenfit
+  `u4`/`drop_smallest_L` steht dort als `estimated`, hat aber 15/400 verweigerte Refits und kein
+  unbedingtes Intervall (`null`); nach der Regel vom 2026-12-26 gilt er als unbestimmt. ~60 min, 2 Kerne:
 
   ```bash
   python -m adaptiverg_qec.rbim_fss --Ls 6 8 10 12 --n-disorder 1000 --n-records 1000 --n-skip 2 \
