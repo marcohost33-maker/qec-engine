@@ -14,6 +14,8 @@ Orakel (unabhaengig):
 
 from __future__ import annotations
 
+import dataclasses
+import itertools
 import math
 
 import numpy as np
@@ -281,6 +283,67 @@ def test_n_boot_is_validated(n_boot) -> None:
 def test_impossible_counts_are_rejected(shots, ml, ties) -> None:
     with pytest.raises(ValueError):
         M._outcome_counts(_cell(5, 0.1, shots, ml, ties), "ml")
+
+
+def test_joint_counts_accept_exactly_the_realisable_signatures() -> None:
+    """All multisets of four paired outcomes against every signature in and around the range."""
+    outcomes = list(itertools.product((0.0, 0.5, 1.0), (0, 1)))
+    realisable = {}
+    for sample in itertools.combinations_with_replacement(outcomes, 4):
+        key = (
+            sum(a for a, _ in sample),
+            sum(a == 0.5 for a, _ in sample),
+            float(sum(b for _, b in sample)),
+            sum(a * b for a, b in sample),
+            sum(a == 0.5 and b == 1 for a, b in sample),
+        )
+        table = tuple(tuple(sample.count((a, b)) for b in (0, 1)) for a in (0.0, 0.5, 1.0))
+        assert realisable.setdefault(key, table) == table  # the signature fixes the table
+    accepted = {}
+    halves = [k / 2 for k in range(-1, 10)]
+    for ml, ties, mw, both, tie_mw in itertools.product(
+        halves, range(-1, 6), halves, halves, range(-1, 6)
+    ):
+        cell = M.DecoderCell(5, 0.1, 4, ml, ties, mw, both, 0.0, tie_mw)
+        try:
+            accepted[ml, ties, mw, both, tie_mw] = M._joint_counts(cell)
+        except ValueError:
+            continue
+    assert len(realisable) == 126 and accepted == realisable
+
+
+def _joint_counts_outcome(cell):
+    try:
+        return M._joint_counts(cell)
+    except (OverflowError, TypeError, ValueError) as exc:
+        return type(exc)
+
+
+@pytest.mark.parametrize("field", ["ml_fail", "mwpm_fail", "both_fail"])
+@pytest.mark.parametrize(
+    "value",
+    [None, True, "1", 0.75, -1.0, math.nan, math.inf, pytest.param(10**400, id="huge")],
+)
+def test_joint_counts_reject_malformed_weights(field, value) -> None:
+    good = M.DecoderCell(5, 0.1, 4, 1.0, 0, 1.0, 1.0, 0.0, 0)
+    assert M._joint_counts(good) == ((3, 0), (0, 0), (0, 1))
+    assert _joint_counts_outcome(dataclasses.replace(good, **{field: value})) is ValueError
+
+
+@pytest.mark.parametrize("value", [None, True, False, "0", 0.0])
+def test_joint_counts_reject_malformed_tie_intersection(value) -> None:
+    good = M.DecoderCell(5, 0.1, 4, 1.5, 1, 2.0, 1.5, 0.0, 1)
+    assert M._joint_counts(good) == ((2, 0), (0, 1), (0, 1))
+    assert _joint_counts_outcome(dataclasses.replace(good, ml_tie_mwpm_fail=value)) is ValueError
+
+
+@pytest.mark.skipif(not HAVE_MWPM, reason="needs the [surface] extra (pymatching)")
+def test_simulated_counts_form_a_joint_table() -> None:
+    """Producer side, with real ties: d = 2 has them at every p."""
+    c = M.simulate_decoders(2, 0.2, shots=500, base_seed=3)
+    assert c.ml_tie_mwpm_fail > 0
+    table = M._joint_counts(c)
+    assert sum(map(sum, table)) == c.shots and table[1][1] == c.ml_tie_mwpm_fail
 
 
 def test_outcome_counts_and_resampling_with_ties() -> None:

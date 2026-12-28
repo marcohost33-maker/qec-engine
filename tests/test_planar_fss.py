@@ -133,6 +133,46 @@ def test_gates_pass_on_consistent_and_fail_on_edited_reports(monkeypatch) -> Non
     assert S.reanalyse(bad)["P1_registered_plan"] is False
 
 
+class _ReachedEstimation(Exception):
+    pass
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        {"ml_tie_mwpm_fail": 1},  # an MWPM failure on a tie, in a cell without ties
+        {"both_fail": 37418.5},  # half a joint failure without a tie
+        {"ml_ties": 2, "both_fail": 45488.0},  # exceeds the 45487 whole ML failures
+        {"mwpm_fail": None},  # NaN of an ML-only run, as stored
+    ],
+)
+def test_impossible_stored_counts_stop_before_any_estimate(edit, monkeypatch) -> None:
+    """The marginals and Frechet bounds of the first three edits are fine; before the joint
+    table was checked they reached the fits (cross-family review of PR #81)."""
+    import json
+    from pathlib import Path
+
+    def reached(*_, **__):
+        raise _ReachedEstimation
+
+    monkeypatch.setattr(S, "_analyse", reached)
+    monkeypatch.setattr(S, "ProcessPoolExecutor", reached)
+    path = Path(__file__).resolve().parents[1] / "results" / "planar-fss-d31.json"
+    rep = json.loads(path.read_text(encoding="utf-8"))
+
+    def outcome(entry):
+        try:
+            return entry(rep)
+        except (_ReachedEstimation, TypeError, ValueError) as exc:
+            return type(exc)
+
+    # positive control: the real counts pass
+    assert outcome(S.reanalyse) is outcome(S.robustness) is _ReachedEstimation
+    rep["cells"][0].update(edit)
+    assert outcome(S.reanalyse) == {"P1_registered_plan": True, "P2_counts_feasible": False}
+    assert outcome(S.robustness) is ValueError
+
+
 @pytest.mark.parametrize("slope", [0.0, 2.0])
 def test_data_without_threshold_is_undetermined(slope: float) -> None:
     """PR #81 review: a failure rate that does not depend on d has no crossing. Before the

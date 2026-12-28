@@ -54,6 +54,7 @@ from scipy import optimize, stats
 from .planar_ml import (
     DecoderCell,
     _jeffreys_se,
+    _joint_counts,
     _outcome_counts,
     _paired_difference,
     _rates_supported,
@@ -504,7 +505,7 @@ def _max_rel_diff(a, b) -> float:
 def reanalyse(report: dict, *, replay_shots: int = 0) -> dict[str, bool]:
     """Gates on a stored report: everything derivable is recomputed from the raw counts.
 
-    P1 registered plan and grid, P2 count table feasible, P3 rows and analysis reproduce,
+    P1 registered plan and grid, P2 joint count table exists, P3 rows and analysis reproduce,
     P4 ML beats MWPM on the same samples wherever the difference is resolved, P5 ML threshold
     compatible with the literature value within 3 total errors, P6 MWPM threshold below ML,
     P7 both exact engines agree sample by sample on fresh errors (needs no stored data).
@@ -521,12 +522,7 @@ def reanalyse(report: dict, *, replay_shots: int = 0) -> dict[str, bool]:
     }
     try:
         for c in cells:
-            for w in ("ml", "mwpm"):
-                _outcome_counts(c, w)
-            if not max(0.0, c.ml_fail + c.mwpm_fail - c.shots) <= c.both_fail:
-                raise ValueError("joint count below the Frechet bound")
-            if not c.both_fail <= min(c.ml_fail, c.mwpm_fail):
-                raise ValueError("joint count above the marginals")
+            _joint_counts(c)
         gates["P2_counts_feasible"] = True
     except ValueError:
         return {**gates, "P2_counts_feasible": False}
@@ -575,8 +571,11 @@ def robustness(report: dict, *, n_outer: int = 1000, workers: int = 1) -> dict:
 
     The coverage truth is the fitted ``M1(w)`` surface itself, for each registered ``w``: it
     answers how often ``p_c +- 1.96 total`` would contain the truth if that model were right.
+    Raises ``ValueError`` before any fit if the stored counts are impossible.
     """
     cells, plan = _cells(report["cells"]), report["plan"]
+    for c in cells:
+        _joint_counts(c)
     jobs = [(cells, w, v, plan) for w in ("ml", "mwpm") for v in _VARIANTS]
     with ProcessPoolExecutor(workers) as ex:
         variants = list(ex.map(_variant_job, jobs))

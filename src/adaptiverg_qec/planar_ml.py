@@ -366,6 +366,36 @@ def _outcome_counts(c: DecoderCell, which: str) -> tuple[int, int, int]:
     return n0, int(ties), n1
 
 
+def _joint_counts(c: DecoderCell) -> tuple[tuple[int, int], tuple[int, int], tuple[int, int]]:
+    """The paired outcome table: rows ML weight 0, 1/2, 1, columns MWPM success, failure.
+
+    The five stored counts fix all six entries. Counts are possible if and only if the
+    entries are non-negative integers (they sum to ``shots`` by construction); anything else
+    raises. Checking the marginals and Frechet bounds alone accepts e.g. an MWPM failure on
+    a tie in a cell without ties.
+    """
+    number = (int, float, np.integer, np.floating)
+    for name, v in (("ml", c.ml_fail), ("mwpm", c.mwpm_fail), ("both", c.both_fail)):
+        if isinstance(v, (bool, np.bool_)) or not isinstance(v, number):
+            raise ValueError(f"{name}_fail must be a number, got {v!r} (d={c.d}, p={c.p})")
+        if not 0 <= v <= 2**53:  # also NaN; a float is an exact count only up to 2^53
+            raise ValueError(f"{name}_fail={v!r} is no count (d={c.d}, p={c.p})")
+    tie_mw = c.ml_tie_mwpm_fail
+    if isinstance(tie_mw, (bool, np.bool_)) or not isinstance(tie_mw, (int, np.integer)):
+        raise ValueError(f"ml_tie_mwpm_fail must be an integer, got {tie_mw!r}")
+    ml0, ties, ml1 = _outcome_counts(c, "ml")
+    mw1 = _outcome_counts(c, "mwpm")[2]
+    twice = 2.0 * float(c.both_fail)
+    if twice != math.floor(twice) or (int(twice) - tie_mw) % 2:
+        raise ValueError(f"both_fail={c.both_fail!r} does not fit {tie_mw} ties on MWPM failures")
+    ml1_mw = (int(twice) - int(tie_mw)) // 2
+    ml0_mw = mw1 - int(tie_mw) - ml1_mw
+    table = ((ml0 - ml0_mw, ml0_mw), (ties - int(tie_mw), int(tie_mw)), (ml1 - ml1_mw, ml1_mw))
+    if min(min(row) for row in table) < 0:
+        raise ValueError(f"no paired sample has these counts (d={c.d}, p={c.p}): {table}")
+    return table
+
+
 def _paired_difference(
     ml_fail: float, mwpm_fail: float, both_fail: float, n: int, ml_ties: int = 0
 ) -> tuple[float, float, float]:
