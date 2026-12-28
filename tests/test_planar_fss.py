@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import dataclasses
 import math
 
 import numpy as np
@@ -245,6 +244,11 @@ def test_cli_never_overwrites_its_source_report(mode, monkeypatch, tmp_path) -> 
     with pytest.raises(SystemExit) as e:  # same file, spelled differently
         S._main([mode, str(src), "--json", "results/../results/planar-fss-d31.json"])
     assert e.value.code == 2 and src.read_bytes() == before
+    link = tmp_path / "results" / "link.json"
+    link.hardlink_to(src)
+    with pytest.raises(SystemExit) as e:  # another path, the same file
+        S._main([mode, str(src), "--json", str(link)])
+    assert e.value.code == 2 and src.read_bytes() == before
 
 
 def test_each_gate_can_fail(monkeypatch) -> None:
@@ -298,16 +302,30 @@ def test_each_gate_can_fail(monkeypatch) -> None:
     assert gates()["P7_engines_agree"] is False
 
 
-def test_engine_comparison_notices_one_deviating_sample(monkeypatch) -> None:
-    real = S.simulate_decoders
+@pytest.mark.parametrize("engine", ["ml_decode_fails", "ml_decode_fails_fermion"])
+@pytest.mark.parametrize("exchange", [False, True])
+def test_engine_comparison_notices_deviating_samples(engine, exchange, monkeypatch) -> None:
+    """One other outcome, or two exchanged ones, which leave the number of failures as it is."""
+    real = getattr(S, engine)
 
-    def off_by_one(d, p, *, engine, **kw):
-        c = real(d, p, engine=engine, **kw)
-        extra = float(engine == "fermion" and (d, p) == (9, 0.109))
-        return dataclasses.replace(c, ml_fail=c.ml_fail + extra)
+    def deviating(code, errors, p):
+        out = real(code, errors, p).copy()
+        if (code.d, p) == (9, 0.109):
+            i, j = np.flatnonzero(out == 0.0)[0], np.flatnonzero(out == 1.0)[0]
+            out[i] = 1.0
+            if exchange:
+                out[j] = 0.0
+                assert out.sum() == real(code, errors, p).sum()
+        return out
 
-    monkeypatch.setattr(S, "simulate_decoders", off_by_one)
+    monkeypatch.setattr(S, engine, deviating)
     assert S._engines_agree() is False
+
+
+@pytest.mark.parametrize(("a", "b"), [(0, False), (False, 0), (1.0, True), (True, 1.0)])
+def test_a_truth_value_is_not_a_number(a, b) -> None:
+    assert S._max_rel_diff({"x": a}, {"x": b}) == np.inf
+    assert S._max_rel_diff({"x": a}, {"x": a}) == 0.0
 
 
 def test_engines_agree_sample_by_sample() -> None:

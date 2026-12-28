@@ -51,6 +51,7 @@ from pathlib import Path
 import numpy as np
 from scipy import optimize, stats
 
+from .planar_fermion import ml_decode_fails_fermion
 from .planar_ml import (
     DecoderCell,
     _jeffreys_se,
@@ -59,6 +60,9 @@ from .planar_ml import (
     _paired_difference,
     _rates_supported,
     _resample_rate,
+    _sample_errors,
+    ml_decode_fails,
+    planar_code,
     simulate_decoders,
 )
 from .rbim_fss import (
@@ -497,7 +501,9 @@ def _max_rel_diff(a, b) -> float:
         if len(a) != len(b):
             return math.inf
         return max((_max_rel_diff(x, y) for x, y in zip(a, b, strict=True)), default=0.0)
-    if isinstance(a, float) and isinstance(b, (int, float)) and not isinstance(b, bool):
+    if isinstance(a, bool) != isinstance(b, bool):  # 0 == False in Python, not in a report
+        return math.inf
+    if isinstance(a, float) and isinstance(b, (int, float)):
         return abs(a - b) / max(abs(a), abs(b), 1e-300) if a != b else 0.0
     return 0.0 if a == b else math.inf
 
@@ -608,13 +614,20 @@ _HEADLINE = ("status", "pc", "pc_ci_stat", "pc_err_total", "nu", "nu_ci_stat", "
 
 
 def _engines_agree() -> bool:
-    kw = dict(shots=2000, base_seed=7, with_mwpm=False)
-    return all(
-        simulate_decoders(d, p, engine="fermion", **kw).ml_fail
-        == simulate_decoders(d, p, engine="transfer", **kw).ml_fail
-        for d in (3, 6, 9)
-        for p in (0.03, 0.109)
-    )
+    """Every sample gets the same failure weight (0, 1/2, 1) from both engines.
+
+    Equal sums are not enough: two exchanged outcomes leave them unchanged.
+    """
+    for d in (3, 6, 9):
+        code = planar_code(d)
+        for p in (0.03, 0.109):
+            for chunk in range(2):
+                errors = _sample_errors(code, p, 7, chunk, 1000)
+                if not np.array_equal(
+                    ml_decode_fails_fermion(code, errors, p), ml_decode_fails(code, errors, p)
+                ):
+                    return False
+    return True
 
 
 def _main(argv: Sequence[str] | None = None) -> int:
@@ -638,7 +651,8 @@ def _main(argv: Sequence[str] | None = None) -> int:
         a.json = Path("results/planar-fss-d31.json")
         if source is not None:
             a.json = source.with_name(f"{source.stem}-{'ci' if a.reanalyse else 'robustness'}.json")
-    if source is not None and a.json.resolve() == source.resolve():
+    # samefile, not equal paths: a hard link is another path to the same file
+    if source is not None and a.json.exists() and a.json.samefile(source):
         ap.error(f"--json would overwrite the source report {source}")
     if a.robustness is not None:
         rep = json.loads(a.robustness.read_text(encoding="utf-8"))

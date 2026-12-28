@@ -267,6 +267,11 @@ def _cell_rng(base_seed: int, d: int, p: float, chunk: int) -> np.random.Generat
     )
 
 
+def _sample_errors(code: PlanarCode, p: float, base_seed: int, chunk: int, m: int) -> np.ndarray:
+    """The ``m`` iid bit-flip errors of one chunk; the same arguments give the same samples."""
+    return (_cell_rng(base_seed, code.d, p, chunk).random((m, code.n)) < p).astype(np.uint8)
+
+
 @dataclass(frozen=True)
 class DecoderCell:
     d: int
@@ -318,7 +323,7 @@ def simulate_decoders(
     ties = tie_mw = 0
     for k, lo in enumerate(range(0, shots, chunk)):
         m = min(chunk, shots - lo)
-        E = (_cell_rng(base_seed, d, p, k).random((m, code.n)) < p).astype(np.uint8)
+        E = _sample_errors(code, p, base_seed, k, m)
         f_ml = decode(code, E, p)
         ml += float(f_ml.sum())
         ties += int(np.sum(f_ml == 0.5))
