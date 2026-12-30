@@ -244,6 +244,11 @@ def test_cli_never_overwrites_its_source_report(mode, monkeypatch, tmp_path) -> 
     with pytest.raises(SystemExit) as e:  # same file, spelled differently
         S._main([mode, str(src), "--json", "results/../results/planar-fss-d31.json"])
     assert e.value.code == 2 and src.read_bytes() == before
+    new = tmp_path / "new" / "dir" / "out.json"
+    seen = []
+    monkeypatch.setattr(S, "robustness", lambda rep, **_: seen.append(new.parent.is_dir()) or {})
+    assert S._main([mode, str(src), "--json", str(new)]) == 0 and new.is_file()
+    assert seen == ([True] if mode == "--robustness" else [])  # created before the computation
     link = tmp_path / "results" / "link.json"
     link.hardlink_to(src)
     with pytest.raises(SystemExit) as e:  # another path, the same file
@@ -326,6 +331,46 @@ def test_engine_comparison_notices_deviating_samples(engine, exchange, monkeypat
 def test_a_truth_value_is_not_a_number(a, b) -> None:
     assert S._max_rel_diff({"x": a}, {"x": b}) == np.inf
     assert S._max_rel_diff({"x": a}, {"x": a}) == 0.0
+
+
+@pytest.mark.parametrize("value", [math.inf, -math.inf, math.nan, pytest.param(10**400, id="huge")])
+def test_a_non_finite_number_never_matches(value) -> None:
+    """Codex P2 (PR #81): inf / inf is NaN, and ``max`` over the tree dropped it."""
+    good = {"a": 1.0, "x": 0.1, "z": [2.0]}
+    assert S._max_rel_diff(good, good) == 0.0
+    assert S._max_rel_diff(good, {**good, "x": value}) == math.inf
+    assert S._max_rel_diff({**good, "x": float("inf")}, {**good, "x": float("inf")}) == math.inf
+
+
+def test_non_converged_fit_is_a_coverage_refusal(monkeypatch) -> None:
+    """Codex P2 (PR #81): one failed leading fit raised KeyError and ended the whole study."""
+    p, d, n = _design()
+    truth = _truth(p, d)
+    with monkeypatch.context() as m:
+        real = S.optimize.least_squares
+
+        def failed(*a, **k):
+            r = real(*a, **k)
+            r.success = False
+            return r
+
+        m.setattr(S.optimize, "least_squares", failed)
+        bad = S.fit_scaling(p, d, truth, np.full(p.size, 1e-3))
+    good = S.fit_scaling(p, d, truth, np.full(p.size, 1e-3))
+    assert bad["reason"] == "optimizer_not_converged" and bad.keys() == good.keys()
+    real_fit = S.fit_scaling
+
+    calls = []
+
+    def first_leading_fit_fails(*a, omega=None, **k):
+        calls.append(omega)
+        return bad if calls == [None] else real_fit(*a, omega=omega, **k)
+
+    monkeypatch.setattr(S, "fit_scaling", first_leading_fit_fails)
+    plan = {**S.PLAN, "models": [[None, 5], [1.0, 5]]}
+    r = S.coverage_study(p, d, n, truth, PC, plan=plan, n_outer=4, seed=1)
+    assert r["leading_order"]["refused"] == 1 and r["leading_order"]["coverage"] <= 0.75
+    assert r["average"]["refused"] == 0
 
 
 def test_engines_agree_sample_by_sample() -> None:

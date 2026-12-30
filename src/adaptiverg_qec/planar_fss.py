@@ -175,8 +175,20 @@ def fit_scaling(
         for s in starts
     ]
     fits = [f for f in fits if f.success]
-    if not fits:
-        return {"pc": math.nan, "nu": math.nan, "reason": "optimizer_not_converged"}
+    if not fits:  # same keys as a determined fit: callers read them before the reason
+        return {
+            "pc": math.nan,
+            "nu": math.nan,
+            "pc_se_lin": math.nan,
+            "reason": "optimizer_not_converged",
+            "n_par": n_par,
+            "chi2": math.nan,
+            "dof": int(p.size - n_par),
+            "chi2_p_value": math.nan,
+            "coef": [],
+            "fitted": np.full(p.size, math.nan),
+            "n_optima": 0,
+        }
     best = min(fits, key=lambda f: f.cost)
     optima: list[np.ndarray] = []
     for f in fits:
@@ -492,7 +504,11 @@ def run_plan(plan: dict | None = None, *, workers: int = 1, verbose: bool = True
 
 
 def _max_rel_diff(a, b) -> float:
-    """Largest relative difference of two JSON trees; ``inf`` on any structural mismatch."""
+    """Largest relative difference of two JSON trees; ``inf`` on any structural mismatch.
+
+    Reports store undefined values as ``null``, so a non-finite number (``1e400`` parses to
+    infinity) is a mismatch too: its relative difference would be NaN, which ``max`` drops.
+    """
     if isinstance(a, dict) and isinstance(b, dict):
         if a.keys() != b.keys():
             return math.inf
@@ -504,6 +520,8 @@ def _max_rel_diff(a, b) -> float:
     if isinstance(a, bool) != isinstance(b, bool):  # 0 == False in Python, not in a report
         return math.inf
     if isinstance(a, float) and isinstance(b, (int, float)):
+        if not (abs(a) <= sys.float_info.max and abs(b) <= sys.float_info.max):
+            return math.inf
         return abs(a - b) / max(abs(a), abs(b), 1e-300) if a != b else 0.0
     return 0.0 if a == b else math.inf
 
@@ -654,6 +672,7 @@ def _main(argv: Sequence[str] | None = None) -> int:
     # samefile, not equal paths: a hard link is another path to the same file
     if source is not None and a.json.exists() and a.json.samefile(source):
         ap.error(f"--json would overwrite the source report {source}")
+    a.json.parent.mkdir(parents=True, exist_ok=True)  # before hours of computation
     if a.robustness is not None:
         rep = json.loads(a.robustness.read_text(encoding="utf-8"))
         out = _json_safe(robustness(rep, workers=a.workers))
@@ -670,7 +689,6 @@ def _main(argv: Sequence[str] | None = None) -> int:
     else:
         report = json.loads(a.reanalyse.read_text(encoding="utf-8"))
         out = {"source": str(a.reanalyse), "gates": reanalyse(report)}
-    a.json.parent.mkdir(parents=True, exist_ok=True)
     a.json.write_text(json.dumps(out, indent=1, allow_nan=False) + "\n", encoding="utf-8")
     for w, r in report["analysis"].items():
         print(w, json.dumps({k: r.get(k) for k in (*_HEADLINE, "pc_sys")}))
