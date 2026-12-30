@@ -50,6 +50,7 @@ from scipy.special import gammaln
 
 from .qec_decoder_ab import _alpha, _count, clopper_pearson
 from .qec_diagnostics import logical_error_rate_exact
+from .rbim_fss import _BOUND_RTOL, interval_exists, point_in_interval
 
 __all__ = [
     "Cell",
@@ -261,6 +262,26 @@ def _identifiable(res, y, w, bounds) -> bool:
     return bool(s.size == 2 and s[-1] > _IDENT_RTOL * ref)
 
 
+def _on_bound(x, bounds) -> bool:
+    """p_th oder nu innerhalb ``_BOUND_RTOL`` (Bezugsgroesse: Boxbreite) von einer Schranke.
+    Dann legt die Schranke den Wert fest, nicht die Daten; der Optimierer bleibt strikt innen,
+    ein exakter Vergleich saehe das nie. NaN zaehlt als Rand (fail-closed)."""
+    lo, hi = np.asarray(bounds[0], dtype=float), np.asarray(bounds[1], dtype=float)
+    return not bool(np.all(np.minimum(x - lo, hi - x) > _BOUND_RTOL * (hi - lo)))
+
+
+def _refusal(res, p, y, w, bounds) -> str | None:
+    """Erste Sperre, die einen konvergierten Fit als Schwellenschaetzung verweigert; None =
+    brauchbar. Gilt gleich fuer Punktfit, Varianten und jeden Bootstrap-Refit (Issue #77)."""
+    if not _identifiable(res, y, w, bounds):
+        return "not_identifiable"
+    if _on_bound(res.x, bounds):
+        return "at_parameter_bound"
+    if not p.min() < res.x[0] < p.max():  # Extrapolation: die Box ist breiter als das Gitter
+        return "outside_window"
+    return None
+
+
 def _fit_core(d, p, y, w, starts, bounds):
     """Bester KONVERGIERTER Start (``success``); nicht konvergierte Laeufe (z.B. Budget
     erschoepft, status 0) zaehlen wie ein gescheiterter Start. None, wenn keiner konvergiert."""
@@ -284,10 +305,10 @@ def _fit_core(d, p, y, w, starts, bounds):
 
 
 def _refit(d, p, y, w, starts, bounds):
-    """Bootstrap-/Varianten-Refit: nur ein konvergierter UND identifizierter Fit gilt als
-    Erfolg, sonst None (-> NaN, zaehlt in ``fit_success_fraction`` als Fehlschlag)."""
+    """Bootstrap-/Varianten-Refit: nur ein konvergierter Fit, den ``_refusal`` nicht verweigert,
+    gilt als Erfolg, sonst None (-> NaN, zaehlt in ``fit_success_fraction`` als Fehlschlag)."""
     res = _fit_core(d, p, y, w, starts, bounds)
-    if res is None or not _identifiable(res, y, w, bounds):
+    if res is None or _refusal(res, p, y, w, bounds) is not None:
         return None
     return res
 
@@ -303,7 +324,12 @@ def _bounds_and_starts(p: np.ndarray):
 
 
 def fss_fit(cells: Sequence[Cell], *, starts=None) -> dict:
-    """Gewichteter Fit p_L = A + Bx + Cx^2, x=(p-p_th)d^{1/nu}; Guete via chi^2."""
+    """Gewichteter Fit p_L = A + Bx + Cx^2, x=(p-p_th)d^{1/nu}; Guete via chi^2.
+
+    ``status`` ist "estimated" oder "undetermined" (Grund in ``undetermined_reason``). Ein
+    unbestimmter Fit nennt KEINEN Wert: p_th = nu = NaN, damit jedes nachgelagerte Gate faellt.
+    ``at_parameter_bound`` sagt weiter, ob der Optimierer an einer Schranke stand.
+    """
     d, p, k, n = _arrays(cells)
     y = k / n
     w = 1.0 / _sigma(k, n)
@@ -314,20 +340,11 @@ def fss_fit(cells: Sequence[Cell], *, starts=None) -> dict:
     resid, coef = _project(d, p, y, w, res.x)
     chi2 = float(np.sum(resid**2))
     dof = len(y) - 5
-    identifiable = _identifiable(res, y, w, bounds)
-    if identifiable:
-        p_th, nu = float(res.x[0]), float(res.x[1])
-    else:
-        # Keine Information ueber (p_th, nu) (z.B. alle k=0): kein Schaetzwert, NaN laesst
-        # p_th_in_window und jedes nachgelagerte Gate fail-closed fallen.
-        p_th, nu = float("nan"), float("nan")
-    at_bound = bool(
-        np.isclose(p_th, bounds[0][0])
-        or np.isclose(p_th, bounds[1][0])
-        or np.isclose(nu, bounds[0][1])
-        or np.isclose(nu, bounds[1][1])
-    )
+    reason = _refusal(res, p, y, w, bounds)
+    p_th, nu = map(float, res.x) if reason is None else (float("nan"), float("nan"))
     return {
+        "status": "estimated" if reason is None else "undetermined",
+        "undetermined_reason": reason,
         "p_th": p_th,
         "nu": nu,
         "A": float(coef[0]),
@@ -338,8 +355,8 @@ def fss_fit(cells: Sequence[Cell], *, starts=None) -> dict:
         "chi2_per_dof": chi2 / dof,
         "chi2_p_value": float(stats.chi2.sf(chi2, dof)),
         "p_th_in_window": bool(p.min() < p_th < p.max()),
-        "at_parameter_bound": at_bound,
-        "identifiable": identifiable,
+        "at_parameter_bound": reason == "at_parameter_bound",
+        "identifiable": reason != "not_identifiable",
         "model": "p_L = A + B x + C x^2, x = (p - p_th) d^(1/nu)  [Wang/Harrington/Preskill 2003]",
         "weights": "1/sigma, sigma^2 = p~(1-p~)/n, p~ = (k+1/2)/(n+1)",
     }
@@ -347,7 +364,11 @@ def fss_fit(cells: Sequence[Cell], *, starts=None) -> dict:
 
 def pairwise_crossings(cells: Sequence[Cell]) -> list[dict]:
     """Kreuzung je benachbartem Distanzpaar: erster Vorzeichenwechsel (- -> +) von
-    p_L(d_b) - p_L(d_a) auf dem p-Gitter, linear interpoliert. None = keine Kreuzung."""
+    p_L(d_b) - p_L(d_a) auf dem p-Gitter, linear interpoliert. None = keine Kreuzung.
+
+    Eine Luecke, die genau 0 wird, ist nur dann eine Kreuzung, wenn die naechste Luecke
+    ungleich 0 positiv ist. Sonst beruehren sich die Kurven nur (ein einziges Fehlerereignis
+    in einem sonst leeren Gitter gab frueher eine Kreuzung auf dem Nachbarpunkt)."""
     table: dict[int, dict[float, float]] = {}
     for c in cells:
         table.setdefault(c.d, {})[c.p] = c.k / c.n
@@ -358,7 +379,8 @@ def pairwise_crossings(cells: Sequence[Cell]) -> list[dict]:
         diff = [table[db][q] - table[da][q] for q in grid]
         crossing = None
         for i in range(len(grid) - 1):
-            if diff[i] < 0.0 <= diff[i + 1]:
+            after = next((g for g in diff[i + 1 :] if g != 0.0), 0.0)
+            if diff[i] < 0.0 <= diff[i + 1] and after > 0.0:
                 t = -diff[i] / (diff[i + 1] - diff[i])
                 crossing = grid[i] + t * (grid[i + 1] - grid[i])
                 break
@@ -381,7 +403,14 @@ def fss_bootstrap(
     seed: int = 0,
     alpha: float = 0.05,
 ) -> dict:
-    """Parametrischer Zell-Bootstrap fuer p_th, nu und die paarweisen Kreuzungen."""
+    """Parametrischer Zell-Bootstrap fuer p_th, nu und die paarweisen Kreuzungen.
+
+    ``status`` ist "undetermined", wenn der Punktfit verweigert ist, wenn so viele Refits
+    verweigert werden (mehr als etwa alpha/2), dass kein endliches unbedingtes Intervall
+    existiert ("refits_refused"), oder wenn ein Punktwert ausserhalb seines eigenen Intervalls
+    liegt ("point_outside_interval"). Dann gibt es kein CI, und auch ``point`` nennt keinen
+    Wert. ``fit_success_fraction`` zaehlt weiter die angenommenen Refits.
+    """
     n_boot = _count("n_boot", n_boot)
     if n_boot < 50:
         raise ValueError(f"n_boot must be >= 50, got {n_boot}")
@@ -401,8 +430,8 @@ def fss_bootstrap(
         kb = rng.binomial(n.astype(np.int64), ph).astype(float)
         yb = kb / n
         wb = 1.0 / _sigma(kb, n)
-        # Unidentifizierter Punktfit: kein Warmstart, jeder Refit zaehlt als gescheitert.
-        res = _refit(d, p, yb, wb, warm, bounds) if point["identifiable"] else None
+        # Verweigerter Punktfit: kein Warmstart, jeder Refit zaehlt als gescheitert.
+        res = _refit(d, p, yb, wb, warm, bounds) if point["status"] == "estimated" else None
         if res is not None:
             p_th_s[b], nu_s[b] = res.x
         cb = pairwise_crossings(
@@ -422,12 +451,35 @@ def fss_bootstrap(
             }
         )
     in_window = (p_th_s > p.min()) & (p_th_s < p.max())
+    success = float(np.mean(np.isfinite(p_th_s)))
+    reason = point["undetermined_reason"]
+    p_th_ci, nu_ci = _percentile_ci(p_th_s, a), _percentile_ci(nu_s, a)
+    if reason is None:
+        if not (interval_exists(p_th_s, a) and interval_exists(nu_s, a)):
+            reason = "refits_refused"
+        elif not (
+            point_in_interval(point["p_th"], *p_th_ci) and point_in_interval(point["nu"], *nu_ci)
+        ):
+            reason = "point_outside_interval"
+    if reason is not None:
+        nan = float("nan")
+        point = {
+            **point,
+            "status": "undetermined",
+            "undetermined_reason": reason,
+            "p_th": nan,
+            "nu": nan,
+            "p_th_in_window": False,
+        }
+        p_th_ci = nu_ci = None
     return {
+        "status": point["status"],
+        "undetermined_reason": reason,
         "point": point,
-        "p_th_ci": _percentile_ci(p_th_s, a),
-        "nu_ci": _percentile_ci(nu_s, a),
-        "p_th_boot_sd": float(np.nanstd(p_th_s, ddof=1)),
-        "fit_success_fraction": float(np.mean(np.isfinite(p_th_s))),
+        "p_th_ci": p_th_ci,
+        "nu_ci": nu_ci,
+        "p_th_boot_sd": float(np.nanstd(p_th_s, ddof=1)) if reason is None else float("nan"),
+        "fit_success_fraction": success,
         "p_th_in_window_fraction": float(np.mean(in_window)),
         "crossings": crossings,
         "n_boot": n_boot,
@@ -526,7 +578,7 @@ def fss_systematics(
     for b in range(n_boot):
         kb = rng.binomial(n.astype(np.int64), ph).astype(float)
         yb, wb = kb / n, 1.0 / _sigma(kb, n)
-        res0 = _refit(d, p, yb, wb, warm_p, bounds) if primary["identifiable"] else None
+        res0 = _refit(d, p, yb, wb, warm_p, bounds) if primary["status"] == "estimated" else None
         if res0 is None:
             continue
         for name, mask in sel.items():
@@ -544,7 +596,10 @@ def fss_systematics(
         if v is None:
             shifts[name] = None
             continue
-        ci = _percentile_ci(deltas[name], a_shift)
+        # Verweigerte Refits duerfen nicht still aus dem Shift-CI fallen: dieselbe Regel wie
+        # fuer p_th, sonst urteilt "keine Drift" ueber eine ausgelesene Teilmenge.
+        ok = interval_exists(deltas[name], a_shift)
+        ci = _percentile_ci(deltas[name], a_shift) if ok else None
         delta = v["p_th"] - primary["p_th"]
         shifts[name] = {
             "delta": delta,
@@ -582,7 +637,10 @@ def fss_systematics(
         "any_significant_shift": any(s is not None and s["significant"] for s in shifts.values()),
         "undetermined_shifts": undetermined,
         "case_resampling": {
-            "ci": _percentile_ci(np.asarray(boot, dtype=float), a),
+            # Ohne bestimmte Primaerschaetzung ist die Streuung der Resamples keine Unsicherheit.
+            "ci": _percentile_ci(np.asarray(boot, dtype=float), a)
+            if primary["status"] == "estimated"
+            else None,
             "n_boot": n_boot,
             "degenerate_resamples": n_fail,
         },

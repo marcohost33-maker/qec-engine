@@ -814,14 +814,30 @@ def worst_case_ci(b: np.ndarray) -> tuple[float, float]:
     if not fail.any():
         lo, hi, _ = _percentiles(b)
         return lo, hi
-    lo = float(np.quantile(np.where(fail, -np.inf, b), 0.025, method="lower"))
-    hi = float(np.quantile(np.where(fail, np.inf, b), 0.975, method="higher"))
+    return _worst_case_ends(b, 0.05)
+
+
+def _worst_case_ends(b: np.ndarray, alpha: float) -> tuple[float, float]:
+    fail = ~np.isfinite(b)
+    lo = float(np.quantile(np.where(fail, -np.inf, b), alpha / 2.0, method="lower"))
+    hi = float(np.quantile(np.where(fail, np.inf, b), 1.0 - alpha / 2.0, method="higher"))
     return (lo if math.isfinite(lo) else math.nan, hi if math.isfinite(hi) else math.nan)
 
 
-def interval_exists(b: np.ndarray) -> bool:
-    """Is the unconditional interval :func:`worst_case_ci` finite at both ends?"""
-    return all(math.isfinite(x) for x in worst_case_ci(b))
+def interval_exists(b: np.ndarray, alpha: float = 0.05) -> bool:
+    """Is the unconditional ``1 - alpha`` interval (:func:`worst_case_ci`) finite at both ends?"""
+    b = np.asarray(b, dtype=np.float64)
+    return b.size >= 2 and all(math.isfinite(x) for x in _worst_case_ends(b, alpha))
+
+
+def point_in_interval(point: float, lo: float, hi: float) -> bool:
+    """``lo <= point <= hi``; ``False`` for any NaN.
+
+    A percentile interval that excludes its own point estimate says that the refits do not
+    reproduce the point fit (another optimum, a constraint, a strong bias). That is no
+    calibration theorem, but such a pair must not be published as a located threshold.
+    """
+    return bool(lo <= point <= hi)
 
 
 def summarize_crossing(point: float, boots: Sequence[float]) -> dict[str, float]:
@@ -860,6 +876,7 @@ def summarize_collapse(
     A determined point fit whose refits are refused so often (more than about 2.5 %) that no
     finite unconditional 95 % interval exists is undetermined as well ("refits_refused"): on
     data without any threshold the point fit alone still lands inside the box now and then.
+    So is a point estimate outside its own percentile interval ("point_outside_interval").
     ``*_ci_lo/hi`` are percentiles over the ACCEPTED replicates (conditional);
     ``*_ci_worst_lo/hi`` count refusals at the unfavourable end (:func:`worst_case_ci`).
     """
@@ -888,6 +905,12 @@ def summarize_collapse(
     n_ok = int(np.isfinite(pcs).sum())
     if determined and not (interval_exists(pcs) and interval_exists(nus)):
         determined, reason = False, "refits_refused"
+    if determined and not (
+        point_in_interval(fit.pc, *_percentiles(pcs)[:2])
+        and point_in_interval(fit.nu, *_percentiles(nus)[:2])
+    ):
+        determined, reason = False, "point_outside_interval"
+    if not determined:
         pcs, nus = np.full(n_boot, np.nan), np.full(n_boot, np.nan)
     pc_lo, pc_hi, pc_se = _percentiles(pcs)
     nu_lo, nu_hi, nu_se = _percentiles(nus)

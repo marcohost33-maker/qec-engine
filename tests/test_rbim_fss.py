@@ -666,3 +666,38 @@ def test_committed_long_burn_in_artefact_is_certified() -> None:
     assert set(v) == {"6", "8", "10", "12"} and all(r["certified"] for r in v.values())
     assert rep["nishimori_oracles"]["all_pass_4sigma"] is True
     assert round(rep["collapse"]["xi_over_l"]["all_L"]["pc"], 4) == 0.1095
+
+
+def test_interval_exists_scales_with_the_level() -> None:
+    b = np.linspace(0.10, 0.12, 200)
+    assert F.interval_exists(b) and F.interval_exists(b, 0.2)
+    for n_failed, alpha, expected in ((2, 0.05, True), (10, 0.05, False), (10, 0.2, True)):
+        c = b.copy()
+        c[:n_failed] = np.nan
+        assert F.interval_exists(c, alpha) is expected
+        assert F.interval_exists(c, 0.05) == all(map(math.isfinite, F.worst_case_ci(c)))
+    assert not F.interval_exists(np.array([])) and not F.interval_exists(np.array([0.11]))
+    assert not F.interval_exists(np.full(50, np.nan))
+
+
+def test_point_in_interval_includes_the_ends_and_refuses_nan() -> None:
+    nan = float("nan")
+    assert F.point_in_interval(1.0, 1.0, 2.0) and F.point_in_interval(2.0, 1.0, 2.0)
+    assert not F.point_in_interval(0.99, 1.0, 2.0) and not F.point_in_interval(2.01, 1.0, 2.0)
+    for args in ((nan, 1.0, 2.0), (1.5, nan, 2.0), (1.5, 1.0, nan)):
+        assert not F.point_in_interval(*args)
+
+
+@pytest.mark.parametrize(("pc", "nu"), [(0.112, 1.53), (0.106, 1.53), (0.109, 2.2), (0.109, 1.1)])
+def test_point_outside_its_own_interval_is_undetermined(pc: float, nu: float) -> None:
+    """Issue #77: replicates that consistently fit another p_c or nu contradict the point fit."""
+    noise = np.random.default_rng(0).normal(0, 1e-3, (40, _PS_ID.size))
+    for pc_b, nu_b, status in ((pc, nu, "undetermined"), (0.109, 1.53, "estimated")):
+        Yb = 1.3 + 0.4 * np.tanh((_PS_ID - pc_b) * _LS_ID ** (1 / nu_b) * 3) + noise
+        Y, sigma = 1.3 + 0.4 * _G_ID, np.full(28, 1e-3)
+        r = F.summarize_collapse(_PS_ID, _LS_ID, Y, sigma, Yb, pc0=0.11, nu0=1.5, deg=3)
+        assert r["status"] == status and r["n_boot_ok"] == 40
+        keys = ("pc", "nu", "pc_ci_lo", "nu_ci_hi", "pc_boot_se", "pc_ci_worst_lo")
+        assert {math.isfinite(r[k]) for k in keys} == {status == "estimated"}
+        if status == "undetermined":
+            assert r["undetermined_reason"] == "point_outside_interval"
