@@ -228,9 +228,11 @@ def leave_one_distance_out(cells: Sequence[Cell]) -> dict:
     return {
         "fits": fits,
         "complete": complete,
-        "p_th_min": min(vals) if vals else None,
-        "p_th_max": max(vals) if vals else None,
         # An incomplete jackknife understates the spread; report no number rather than a small one.
+        # That includes the ends: these are point fits without a bootstrap, and one failure event
+        # can leave a single subset whose point fit looks regular while its refits are refused.
+        "p_th_min": min(vals) if complete else None,
+        "p_th_max": max(vals) if complete else None,
         "half_range": (max(vals) - min(vals)) / 2.0 if complete else None,
     }
 
