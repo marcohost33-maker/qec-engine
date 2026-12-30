@@ -245,8 +245,8 @@ Evidenz: `results/qec-surface-mwpm.json` (`python -m adaptiverg_qec.surface_deco
   (p_th=1/2, exaktes ν_eff, Coverage über 100 Replikate) und gegen Daten mit bekannter Drift.
   **Konventions-Fix:** Stim-`DEPOLARIZE1(p)` hat X-Marginale 2p/3 und ist NICHT der
   Literaturkanal; neuer Kanal `phenomenological-bitflip` (basis-dualer Flip p + Messflip p).
-  Ergebnis d∈{5,7,9,11}, rounds=d, 50k Shots/Zelle: **p_th = 0.0291 ± 0.0003** (95 %-CI stat
-  [0.02891, 0.02935], keine signifikante Distanz-Drift) vs. MWPM-Literatur 2.9 %.
+  Ergebnis d∈{5,7,9,11}, rounds=d, 50k Shots/Zelle: **p_th = 0.0291 ± 0.0003** (95 %-Bootstrap-Perzentilintervall
+  [0.02891, 0.02935]: deckt nur Schussrauschen, nicht Modell-, Fenster- oder Distanzwahl; keine signifikante Distanz-Drift) vs. MWPM-Literatur 2.9 %.
   13 Gates F1–F7/S1–S6, Evidenz `results/qec-sweep-fss.json`.
   **Claim ceiling:** FSS-gestützte bounded simulation für genau diesen Kanal; kein L→∞-Beweis.
 
@@ -373,7 +373,26 @@ Bootstrap-CIs und regenerierbarem Evidenz-Pack:
 | MC (`rbim_fss.py`) | Zwei-Replika-Checkerboard-**Heat-Bath**, vektorisiert über 1000 Realisierungen/Zelle, L=6–12; Crossings + Collapse von `U4`, `xi/L` | Nishimori-Energie `-2(1-2p)` + `[m^2]=[q^2]` je Zelle (alle \|z\|<2.3; Sampler-/Konventions-Orakel, **kein** Äquilibrierungs-Zertifikat); Bracket hot/aligned bei L=12, 16000 Sweeps: \|z\|≤1.2; Fenster nach 4000 vs. 16000 Sweeps: z=3.5 bei p=0.095 (4000 Sweeps reichen dort nicht) | `xi/L`: **`p_c = 0.1100 [0.1076, 0.1123]`**, `nu = 1.40 [1.08, 1.89]` (neu erzeugt 2026-12-02 mit dem aktuellen Heat-Bath-Kern) |
 | exakt (`planar_ml.py`) | ML-Decoder des planaren Surface-Codes = exakte RBIM-Zustandssummen per Transfer-Matrix, d=5–13, gepaart gegen MWPM | log Z == Brute-Force-Coset-Enumeration (\|Δ\|<1e-10); exakte d=3-ML-Rate aus allen 2^13 Fehlern | ML (alle d, führende Ordnung, **nur statistisches CI**): **`p_c = 0.1084 [0.1078, 0.1089]`**, **`nu = 1.55 [1.46, 1.65]`**; Distanz-Bins d≥5/7/9: `0.1084 / 0.1089 / 0.1097` (monoton steigend, s. u.); d=13-Crossings enthalten 0.1092 im CI; MWPM gepaart: `p_c = 0.1028 [0.1023, 0.1034]`, ML besser in 35/35 Zellen (z≥11.8) |
 
-Literaturanker: `p_c = 0.10919(7)`, `nu = 1.53(4)` (Hasenbusch et al., PRE 77, 051115, 2008);
+**Fortschreibung 2026-12-23 (NEU) — Korrekturen zum Scaling, d bis 31, äquilibrierter MC-Lauf:**
+
+| Weg | Ergebnis (`p_c`) | was das Intervall abdeckt |
+|---|---|---|
+| exakter ML-Decoder in Polynomialzeit (`planar_fermion.py`), registrierter Plan d=5–31, 24.75 Mio. gepaarte Samples (`planar_fss.py`, Gates P1–P7) | **ML `0.10929 ± 0.00018`**, `nu = 1.56 ± 0.04` | 1σ aus Schussrauschen ⊕ Streuung über 20 Fit-Modelle (AIC-gewichtet; mit/ohne Korrekturterm `d^-ω`, ω ∈ {0.7, 1, 1.5, 2, 3}) |
+| MWPM auf denselben Samples | **`0.10288 ± 0.00011`**, `nu = 1.48 ± 0.04`; ML gepaart besser in 81/81 Zellen (z ≥ 29.6) | wie oben |
+| Monte Carlo L=6–12, float64-Kern, vierfacher Burn-in (`results/rbim-nishimori-fss-mc-float64-long.json`) | `xi/L`: `0.1095 [0.1067, 0.1122]`, `nu = 1.51 [1.14, 2.09]` | 95 %-Bootstrap-Perzentil, nur Unordnungsrauschen, führende Ordnung |
+
+- Der ältere ML-Wert `0.1084` war ein Artefakt der führenden Ordnung: auf allen d=5–31 wird
+  dieser Fit von den Daten verworfen (P = 0.007). Mit Korrekturterm stimmt `p_c` mit dem
+  Literaturwert `0.10919(7)` innerhalb von 0.5 Fehlern überein.
+- **Grenzen:** Abdeckung am Arbeitspunkt (nominal 95 %) 0.84–0.99 für ML und 0.85–0.97 für MWPM;
+  bei einer langsamen Korrektur (ω = 0.7) ist das Intervall also zu schmal. ω ist weder
+  angepasst noch an der Primärquelle geprüft. Kein L→∞-Beweis, Kanal: Bit-Flip mit perfekter
+  Syndrommessung.
+- **[KORREKTUR]** Der bisherige Burn-in (16000 Sweeps, L=12) reichte bei p=0.095 nicht: das
+  hot/aligned-Bracket liegt mit float64-Kern bei z=3.07 und schließt sich erst mit 64000 Sweeps
+  (|z| ≤ 1.2 für alle L). `rbim_fss` urteilt darüber jetzt selbst (`equilibration_verdict`).
+
+Die Tabelle darüber ist der Stand vom 2026-12-02. Literaturanker: `p_c = 0.10919(7)`, `nu = 1.53(4)` (Hasenbusch et al., PRE 77, 051115, 2008);
 MWPM `≈ 0.103`. **Claim-Tier:** FSS-gestützte Simulation bei kleinem L/d, keine
 Korrektur-zum-Scaling-Kontrolle, kein Frontier-Wert. **Adjudikation 2026-12-02
 (`qec_fss_bins.py`, `results/qec-fss-distance-bins.json`, Gates B1–B6):** das ML-CI
@@ -406,6 +425,8 @@ python -m adaptiverg_qec.mcrg_matrix    # schreibt results/phase3b-swendsen-matr
 python -m adaptiverg_qec.mcrg_multirg   # schreibt results/phase4-wolff-multirg.json (Wolff+Multi-RG+y_h)
 python -m adaptiverg_qec.rbim_fss       # results/rbim-nishimori-fss-mc.json (Issue #43, MC-FSS, ~20 min/3 Kerne)
 python -m adaptiverg_qec.planar_ml      # results/planar-ml-threshold.json (Issue #43, exakter ML vs MWPM, [surface])
+python -m adaptiverg_qec.planar_fss --workers 3 --json out.json   # registrierter Plan d=5..31, ~95 min/3 Kerne, [surface]
+python -m adaptiverg_qec.planar_fss --reanalyse results/planar-fss-d31.json --json out.json   # Gates P1-P7 auf committeten Zählern
 python -m adaptiverg_qec.qec_fss_bins   # results/qec-fss-distance-bins.json (Distanz-Bins + Jackknife auf committeten Zaehlern, B1-B6)
 ```
 

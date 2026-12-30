@@ -409,3 +409,17 @@ def test_repetition_fit_target_is_the_noiseless_limit_not_the_slope_exponent():
     # ... und ein verrauschter Fit streut um den Fit-Grenzwert.
     nus = [f.fss_fit(f.repetition_fss_dataset(_DS, _PS, 200_000, s))["nu"] for s in range(12)]
     assert abs(np.mean(nus) - target["nu"]) < abs(np.mean(nus) - slope_nu)
+
+
+def test_single_event_sweep_never_passes_the_downstream_gates():
+    """Gegenprobe zu Issue #77 im Schwestermodul: ein einziges Fehlerereignis ist zwar lokal
+    "identifiziert", landet aber an allen 15 Gitterpositionen am Rand oder ausserhalb des
+    Fensters; dazu scheitern ~37 % der Refits. Jedes nachgelagerte Gate verlangt beides."""
+    ds, ps = (5, 7, 9), (0.010, 0.015, 0.020, 0.025, 0.030)
+    for d0 in ds:
+        for p0 in ps:
+            cells = [f.Cell(d, p, int((d, p) == (d0, p0)), 1000) for d in ds for p in ps]
+            fit = f.fss_fit(cells)
+            assert fit["at_parameter_bound"] or not fit["p_th_in_window"], (d0, p0, fit)
+    boot = f.fss_bootstrap(cells, n_boot=100, seed=1)
+    assert boot["fit_success_fraction"] < 0.99

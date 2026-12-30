@@ -544,3 +544,23 @@ Nachprüfbar mit `sha256sum spec/AdaptiveRG_QEC_Engine_Spec_v1_0_hardened.pdf` (
 - Eigene Befunde (kein Zitat): Vorzeichen der Kreuzungsdrift am Repetition-Orakel
   (`1/2 − c/√(d1 d2)`, steigend mit d) hergeleitet und in B2 geprüft; das committete
   RBIM-Artefakt stammte vom Metropolis-Kern und wurde mit dem Heat-Bath-Kern neu erzeugt.
+
+---
+
+## Lineage-Append — 2026-12-23: Reaudit #77/#78, Decoder in Polynomialzeit, Korrekturen zum Scaling
+
+Alle Einträge nur über Such-Zusammenfassungen bzw. Abstracts gesehen, Volltexte nicht geprüft (V4):
+
+- **Parameter am Rand, Bootstrap dort inkonsistent**: D. W. K. Andrews, Econometrica 68, 399 (2000).
+- **Modellmittelung mit AIC-Gewichten und Strafterm für Datenschnitte**: Jay & Neil, PRD 103,
+  114502 (2021), arXiv:2008.01069; Folgearbeit Neil & Sitison, arXiv:2208.14983. Die hier benutzte
+  Form (2 je verworfenem Datenpunkt) wurde nicht am Volltext verglichen, sondern an künstlichen
+  Daten kalibriert.
+- **Exakte ML-Dekodierung über Matchgates / freie Fermionen**: Bravyi, Suchara, Vargo,
+  arXiv:1405.4883. Die Rekursion in `planar_fermion.py` ist eigenständig hergeleitet (Docstring)
+  und gegen Transfer-Matrix und 50-stellige Arithmetik geprüft.
+- **Aufbau der Abdeckungsstudie**: Morris, White, Crowther, arXiv:1712.03198.
+- **MWPM-Anker** `p_c0 = 0.1031(1)`: zitiert in arXiv:1208.4924 bzw. arXiv:1312.5213 (Fundstelle
+  aus der Suche nicht eindeutig einer der beiden zuzuordnen).
+- **NICHT geprüft:** der führende irrelevante Exponent ω am Nishimori-Punkt (Hasenbusch et al. 2008).
+  Deshalb wird über ω ∈ {0.7, 1, 1.5, 2, 3} gemittelt statt ein Wert zitiert.
