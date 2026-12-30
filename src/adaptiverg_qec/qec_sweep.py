@@ -73,7 +73,9 @@ from .qec_fss import (
     wald_interval,
     wilson_interval,
 )
+from .qec_fss_bins import _covers
 from .qec_manifest_v2 import _require_exact_keys
+from .rbim_fss import _json_safe
 
 SWEEP_PLAN_SCHEMA = "adaptiverg_qec.qec_sweep_plan/v1"
 NOISE_MODELS = ("phenomenological-bitflip", "stim-depolarizing")
@@ -324,7 +326,7 @@ def run_sweep(plan: SweepPlan) -> dict:
         n_boot=max(50, plan.n_boot // 2),
         seed=plan.stream_seed("fss-systematics"),
         alpha=plan.alpha,
-        stat_ci=fss["p_th_ci"],
+        stat_ci=fss["p_th_ci"] or (math.nan, math.nan),  # unbestimmt: keine Halbbreite
     )
     return {
         "tool": "adaptiverg_qec.qec_sweep.run_sweep",
@@ -378,6 +380,10 @@ def verify_result(
     (``p_logical``, ``intervals``), und der GESAMTE FSS-Block: Analyse-Seed, n_boot und
     alpha aus dem Plan, Punktschaetzung, chi^2, dof und die Bootstrap-CIs werden aus den
     Zeilen neu gerechnet (der Bootstrap ist aus Zeilen + Plan deterministisch).
+
+    Ein Block OHNE ``status`` (vor Issue #77 geschrieben) behauptet eine Schwelle. Ein Block
+    mit ``status: undetermined`` ist nur konsistent, wenn er weder Werte noch CIs nennt und die
+    Neurechnung denselben Grund ergibt; mit ``require_fss`` ist auch er ein Befund.
 
     Was das NICHT leistet (Reichweite, keine Sicherheitsaussage):
       * Ohne ``registered_fingerprint`` ist es eine SELBSTKONSISTENZ-Pruefung. Plan und
@@ -456,8 +462,15 @@ def verify_result(
         return [*problems, "fss block present but its point estimate is missing"]
     cells = [Cell(r["d"], r["p"], r["k"], r["n"]) for r in rows]
     refit = fss_fit(cells)
+    undetermined = fss.get("status") == "undetermined"
+    if undetermined and require_fss:
+        problems.append(f"fss block reports no threshold: {fss.get('undetermined_reason')!r}")
     for key, tol in (("p_th", 1e-9), ("nu", 1e-6)):
-        if not _matches(point.get(key), refit[key], tol):
+        value = point.get(key)
+        if undetermined:
+            if not (value is None or (isinstance(value, float) and math.isnan(value))):
+                problems.append(f"undetermined FSS block still names {key}={value!r}")
+        elif not _matches(value, refit[key], tol):
             problems.append(
                 f"stored FSS point estimate {key}={point.get(key)!r} does not match "
                 f"a refit of the rows ({refit[key]!r})"
@@ -481,6 +494,13 @@ def verify_result(
     if problems:
         return problems
     boot = fss_bootstrap(cells, n_boot=plan.n_boot, seed=plan.bootstrap_seed(), alpha=plan.alpha)
+    for block in (fss, point):
+        verdict = (block.get("status", "estimated"), block.get("undetermined_reason"))
+        if verdict != (boot["status"], boot["undetermined_reason"]):
+            problems.append(
+                f"stored FSS status {verdict} does not match the recomputed one "
+                f"{(boot['status'], boot['undetermined_reason'])}"
+            )
     for key in ("p_th_ci", "nu_ci"):
         stored, expected = fss.get(key), boot[key]
         rtol, atol = _CI_TOL[key]
@@ -646,8 +666,8 @@ def build_evidence(*, quick: bool = False, replicates: int = 100) -> dict:
     target = repetition_fit_target(ds_rep, pg_rep)
     rep = fss_bootstrap(repetition_fss_dataset(ds_rep, pg_rep, 50_000, 11), n_boot=400, seed=11)
     f3 = (
-        rep["p_th_ci"][0] <= 0.5 <= rep["p_th_ci"][1]
-        and rep["nu_ci"][0] <= target["nu"] <= rep["nu_ci"][1]
+        _covers(rep["p_th_ci"], 0.5)
+        and _covers(rep["nu_ci"], target["nu"])
         and rep["point"]["chi2_p_value"] > 0.01
         and abs(target["p_th"] - 0.5) < 1e-9
     )
@@ -671,8 +691,8 @@ def build_evidence(*, quick: bool = False, replicates: int = 100) -> dict:
         b = fss_bootstrap(
             repetition_fss_dataset(ds_rep, pg_rep, 50_000, 1000 + r), n_boot=200, seed=1000 + r
         )
-        hit_p += b["p_th_ci"][0] <= 0.5 <= b["p_th_ci"][1]
-        hit_nu += b["nu_ci"][0] <= target["nu"] <= b["nu_ci"][1]
+        hit_p += _covers(b["p_th_ci"], 0.5)  # ein verweigertes Intervall deckt nicht
+        hit_nu += _covers(b["nu_ci"], target["nu"])
     cov_p, cov_nu = hit_p / R, hit_nu / R
     # 95%-Nominal; Toleranz = 3 Binomial-SD bei R Replikaten, ZWEISEITIG (zu breite CIs
     # sind auch ein Kalibrierfehler).
@@ -1026,7 +1046,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[{g['status']}] {g['id']} {g['name']}")
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
-        args.json.write_text(json.dumps(ev, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        # Eine verweigerte Schwelle ist null, nie das nicht-standardkonforme NaN.
+        text = json.dumps(_json_safe(ev), indent=2, allow_nan=False)
+        args.json.write_text(text + "\n", encoding="utf-8")
     if ev.get("surface") == "NOT_RUN":
         print(f"surface gates NOT_RUN: {ev['reason']}")
         return 2 if all(g["status"] == "PASS" for g in ev["gates"]) else 1

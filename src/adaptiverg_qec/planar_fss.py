@@ -75,6 +75,7 @@ from .rbim_fss import (
     _percentiles,
     _require_n_boot,
     interval_exists,
+    point_in_interval,
     worst_case_ci,
 )
 
@@ -314,13 +315,21 @@ def analyse_threshold(
     pc_se, nu_se = _percentiles(pc_b)[2], _percentiles(nu_b)[2]
     for m in fits:
         fits[m]["weight"] = w.get(m, 0.0)
+    reason = None
     if not (interval_exists(pc_b) and interval_exists(nu_b)):
         # A replicate counts only if every averaged model accepts it. Without a finite
         # unconditional interval the spread of the accepted rest is no error estimate.
+        reason = "refits_refused"
+    elif not (
+        point_in_interval(avg["pc"], *worst_case_ci(pc_b))
+        and point_in_interval(avg["nu"], *worst_case_ci(nu_b))
+    ):
+        reason = "point_outside_interval"
+    if reason is not None:
         return {
             **out,
             "status": "undetermined",
-            "undetermined_reason": "refits_refused",
+            "undetermined_reason": reason,
             "n_boot_ok": int(np.isfinite(pc_b).sum()),
         }
     return {

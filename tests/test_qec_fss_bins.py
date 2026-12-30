@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -145,3 +146,44 @@ def test_committed_distance_bin_evidence_is_consistent_with_its_inputs():
     for row in doc["datasets"]["planar_ml"]["distance_bins"]["bins"]:
         fit = f.fss_fit([c for c in ml if c.d >= row["d_min"]])
         assert row["p_th"] == pytest.approx(fit["p_th"], abs=1e-9)
+
+
+# --- Issue #77: Rand, Fenster und Punkt-im-Intervall gelten auch je Bin -----------------------
+
+
+def test_single_event_never_determines_a_bin():
+    ds, ps = (5, 7, 9, 11), (0.010, 0.015, 0.020, 0.025, 0.030)
+    for event in ((5, 0.03), (9, 0.02), (11, 0.01)):
+        cells = [f.Cell(d, p, int((d, p) == event), 1000) for d in ds for p in ps]
+        seq = b.distance_bin_sequence(cells, n_boot=50, seed=1)
+        assert all(x["p_th"] is None and not x["determined"] for x in seq["bins"])
+        assert not seq["trend"]["determined"] and seq["trend"]["significant"] is None
+        loo = b.leave_one_distance_out(cells)
+        assert not loo["complete"] and loo["half_range"] is None and loo["p_th_min"] is None
+        block = b._dataset_block(cells, n_boot=50, seed=1)  # ohne stat. CI: kein Absturz
+        assert math.isnan(block["one_step_shifts"]["combined_half_width"])
+        assert not b._analysis_valid(block)
+
+
+@pytest.mark.parametrize("shift", [(0.0, 0.0), (0.01, 0.0), (0.0, 0.5)])
+def test_bin_with_the_point_outside_its_interval_is_not_determined(monkeypatch, shift):
+    cells = f.repetition_fss_dataset(_DS, _PS, 50_000, 21)
+    real = b._refit
+
+    def shifted(*args):
+        res = real(*args)
+        res.x = res.x + np.array(shift)
+        return res
+
+    monkeypatch.setattr(b, "_refit", shifted)
+    seq = b.distance_bin_sequence(cells, n_boot=50, seed=1)
+    assert all(x["determined"] == (shift == (0.0, 0.0)) for x in seq["bins"])
+
+
+def test_cli_writes_strict_json_for_a_refused_threshold(monkeypatch, tmp_path):
+    nan = float("nan")
+    monkeypatch.setattr(b, "build_evidence", lambda *a, **k: {"gates": [], "p_th": nan, "ok": 0.5})
+    path = tmp_path / "out.json"
+    assert b.main(["--json", str(path)]) == 0
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert doc["p_th"] is None and doc["ok"] == 0.5

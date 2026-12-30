@@ -56,6 +56,7 @@ from .qec_fss import (
     no_drift_verdict,
     repetition_fss_dataset,
 )
+from .rbim_fss import _json_safe, point_in_interval
 
 __all__ = [
     "build_evidence",
@@ -71,10 +72,7 @@ MIN_FIT_SUCCESS = 0.95
 
 def _finite_fit(fit: dict) -> bool:
     return bool(
-        fit["identifiable"]
-        and math.isfinite(fit["p_th"])
-        and math.isfinite(fit["nu"])
-        and not fit["at_parameter_bound"]
+        fit["status"] == "estimated" and math.isfinite(fit["p_th"]) and math.isfinite(fit["nu"])
     )
 
 
@@ -135,21 +133,27 @@ def distance_bin_sequence(
     for i, dm in enumerate(d_mins):
         fit = points[i]
         success = float(np.mean(np.isfinite(p_th_s[i])))
+        p_ci, nu_ci = _percentile_ci(p_th_s[i], a), _percentile_ci(nu_s[i], a)
         bins.append(
             {
                 "d_min": dm,
                 "distances": [x for x in ds if x >= dm],
                 "n_cells": int(masks[i].sum()),
                 "p_th": fit["p_th"] if _finite_fit(fit) else None,
-                "p_th_ci": _percentile_ci(p_th_s[i], a),
+                "p_th_ci": p_ci,
                 "nu": fit["nu"] if _finite_fit(fit) else None,
-                "nu_ci": _percentile_ci(nu_s[i], a),
+                "nu_ci": nu_ci,
                 "chi2_per_dof": fit["chi2_per_dof"],
                 "chi2_p_value": fit["chi2_p_value"],
                 "p_th_in_window": fit["p_th_in_window"],
                 "at_parameter_bound": fit["at_parameter_bound"],
                 "fit_success_fraction": success,
-                "determined": bool(_finite_fit(fit) and success >= MIN_FIT_SUCCESS),
+                "determined": bool(
+                    _finite_fit(fit)
+                    and success >= MIN_FIT_SUCCESS
+                    and point_in_interval(fit["p_th"], *p_ci)
+                    and point_in_interval(fit["nu"], *nu_ci)
+                ),
             }
         )
 
@@ -299,7 +303,8 @@ def _dataset_block(cells: list[Cell], *, n_boot: int, seed: int) -> dict:
     largest distance, inner p window) with its conservative combined half-width."""
     bins = distance_bin_sequence(cells, n_boot=n_boot, seed=seed)
     stat = fss_bootstrap(cells, n_boot=n_boot, seed=seed + 1000)
-    shifts = fss_systematics(cells, n_boot=n_boot, seed=seed + 2000, stat_ci=stat["p_th_ci"])
+    stat_ci = stat["p_th_ci"] or (math.nan, math.nan)  # undetermined: no half-width, no crash
+    shifts = fss_systematics(cells, n_boot=n_boot, seed=seed + 2000, stat_ci=stat_ci)
     significant = sorted(
         name for name, sh in shifts["shifts"].items() if sh is not None and sh["significant"]
     )
@@ -511,7 +516,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[{g['status']}] {g['id']} {g['name']}")
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
-        args.json.write_text(json.dumps(ev, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        text = json.dumps(_json_safe(ev), indent=2, allow_nan=False)  # refused threshold -> null
+        args.json.write_text(text + "\n", encoding="utf-8")
     return 0 if all(g["status"] == "PASS" for g in ev["gates"]) else 1
 
 

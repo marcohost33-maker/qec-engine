@@ -443,3 +443,81 @@ def test_replay_detects_an_edited_count_that_verify_cannot_see():
     assert qs.verify_result(forged) == []
     assert any("replay gives" in m for m in qs.replay_mismatches(forged, [cell]))
     assert qs.replay_mismatches(res, [(99, 0.5)]) == ["cell (99, 0.5) not in result"]
+
+
+# --- Issue #77: ein unbestimmter FSS-Block ist konsistent, aber keine Schwelle -------------
+
+
+def _single_event_result() -> dict:
+    plan = qs.SweepPlan.from_dict({**qs.SweepPlan().to_dict(), "n_boot": 50})
+    res = _fake_result(plan)
+    for r in res["rows"]:
+        r["k"] = int((r["d"], r["p"]) == (7, 0.028))
+    res["fss"] = _full_fss(plan, res["rows"])
+    return res
+
+
+def test_undetermined_block_is_consistent_but_never_a_threshold():
+    from adaptiverg_qec.rbim_fss import _json_safe
+
+    res = _single_event_result()
+    assert res["fss"]["status"] == "undetermined"
+    for form in (res, json.loads(json.dumps(_json_safe(res), allow_nan=False))):
+        assert qs.verify_result(form) == []
+        problems = qs.verify_result(form, require_fss=True)
+        assert len(problems) == 1 and "no threshold" in problems[0]
+    # Positivkontrolle: eine echte Schwelle besteht mit require_fss.
+    assert qs.verify_result(_smooth_fss_result(), require_fss=True) == []
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda s: s["point"].__setitem__("p_th", 0.028),
+        lambda s: s["point"].__setitem__("nu", 1.5),
+        lambda s: s["point"].__setitem__("p_th", "0.028"),
+        lambda s: s.__setitem__("p_th_ci", [0.0279, 0.0281]),
+        lambda s: s.__setitem__("nu_ci", [1.4, 1.6]),
+        lambda s: s.__setitem__("undetermined_reason", "refits_refused"),
+        lambda s: s["point"].__setitem__("status", "estimated"),
+        lambda s: s.__setitem__("status", "estimated"),
+        lambda s: s.pop("status"),  # Format vor #77: behauptet eine Schwelle
+    ],
+)
+def test_undetermined_block_must_not_name_values(edit):
+    res = _single_event_result()
+    edit(res["fss"])
+    assert qs.verify_result(res) != []
+
+
+@pytest.mark.parametrize("which", ["block", "point"])
+def test_a_real_threshold_cannot_be_declared_undetermined(which):
+    res = _smooth_fss_result()
+    target = res["fss"] if which == "block" else res["fss"]["point"]
+    target.update(status="undetermined", undetermined_reason="refits_refused")
+    if which == "block":
+        res["fss"].update(p_th_ci=None, nu_ci=None)
+        res["fss"]["point"].update(p_th=None, nu=None)
+    assert any("status" in m for m in qs.verify_result(res))
+
+
+def test_old_block_whose_refits_are_refused_is_a_finding(monkeypatch):
+    """Alter Block ohne status, Punktfit stimmt, aber der Bootstrap traegt kein Intervall."""
+    res = _smooth_fss_result()
+    res["fss"].update(p_th_ci=None, nu_ci=None)
+    for block in (res["fss"], res["fss"]["point"]):
+        del block["status"], block["undetermined_reason"]
+    boot = {"status": "undetermined", "undetermined_reason": "refits_refused"}
+    monkeypatch.setattr(
+        qs, "fss_bootstrap", lambda *a, **k: {**boot, "p_th_ci": None, "nu_ci": None}
+    )
+    assert any("status" in m for m in qs.verify_result(res))
+
+
+def test_cli_writes_strict_json_for_a_refused_threshold(monkeypatch, tmp_path):
+    nan = float("nan")
+    monkeypatch.setattr(qs, "build_evidence", lambda **k: {"gates": [], "p_th": nan, "ok": 0.5})
+    path = tmp_path / "out.json"
+    assert qs.main(["--json", str(path)]) == 0
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert doc["p_th"] is None and doc["ok"] == 0.5

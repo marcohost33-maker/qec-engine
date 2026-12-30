@@ -394,3 +394,34 @@ def test_committed_report_supports_the_published_numbers() -> None:
     assert rob["plan_fingerprint"] == rep["plan_fingerprint"]
     v = [r["pc"] for r in rob["variants"] if r["decoder"] == "ml"]
     assert len(v) == 7 and max(abs(x - ml["pc"]) for x in v) < 2 * ml["pc_err_total"]
+
+
+@pytest.mark.parametrize(
+    "shift", [(0.0, 0.0), (0.002, 0.0), (-0.002, 0.0), (0.0, 0.5), (0.0, -0.5)]
+)
+def test_average_outside_its_own_interval_is_undetermined(shift, monkeypatch) -> None:
+    """Issue #77: the bootstrap of the weighted mean must contain the weighted mean."""
+    plan = copy.deepcopy(S.PLAN)
+    plan["n_boot"], plan["models"] = 12, [[None, 5], [1.0, 5]]
+    rng = np.random.default_rng(5)
+    cells = [
+        DecoderCell(
+            d, p, n, float(rng.binomial(n, _truth(np.array(p), float(d)))), 0, 1.0, 0.0, 0.0
+        )
+        for d in plan["ds"]
+        for p in plan["ps"]
+        for n in [plan["shots"][str(d)]]
+    ]
+    real = S._bootstrap
+
+    def shifted(*args):
+        pcs, nus = real(*args)
+        return pcs + shift[0], nus + shift[1]
+
+    monkeypatch.setattr(S, "_bootstrap", shifted)
+    r = S.analyse_threshold(cells, which="ml", plan=plan, seed=1)
+    if shift == (0.0, 0.0):
+        assert r["status"] == "estimated" and abs(r["pc"] - PC) < 0.002
+    else:
+        assert (r["status"], r["undetermined_reason"]) == ("undetermined", "point_outside_interval")
+        assert "pc" not in r and "pc_err_total" not in r and "nu" not in r
